@@ -14,6 +14,34 @@ fn open(app: &AppHandle, action: &str) {
     }
 }
 
+// Stub only. Keychain integration must bind the credential to the API origin.
+#[tauri::command]
+fn store_credential(window: WebviewWindow, base: String, token: String) -> Result<(), String> {
+    if window.label() != "main" || base.is_empty() || token.is_empty() {
+        return Err("Invalid credential request".into());
+    }
+    Err("Keychain unavailable".into())
+}
+
+#[tauri::command]
+fn open_google_consent(window: WebviewWindow, url: String) -> Result<(), String> {
+    let target = tauri::Url::parse(&url).map_err(|_| "Invalid consent address")?;
+    if window.label() != "main"
+        || target.origin().ascii_serialization() != "https://accounts.google.com"
+        || !target.username().is_empty() || target.password().is_some()
+        || target.path() != "/o/oauth2/v2/auth"
+    {
+        return Err("Invalid consent address".into());
+    }
+    #[cfg(target_os = "macos")]
+    if std::process::Command::new("/usr/bin/open")
+        .arg(target.as_str()).status().is_ok_and(|status| status.success())
+    {
+        return Ok(());
+    }
+    Err("Unable to open the system browser".into())
+}
+
 #[tauri::command]
 fn launch(app: AppHandle) {
     open(&app, "launcher");
@@ -73,7 +101,7 @@ pub fn run() {
             .with_handler(|app, _, event| {
                 if event.state == ShortcutState::Pressed { open(app, "launcher"); }
             }).build())
-        .invoke_handler(tauri::generate_handler![launch, dismiss, configure_pet, nudge])
+        .invoke_handler(tauri::generate_handler![launch, dismiss, configure_pet, nudge, store_credential, open_google_consent])
         .setup(|app| {
             let menu = MenuBuilder::new(app)
                 .text("reopen", "Reopen")

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import {
   ArrowRight,
@@ -19,6 +19,9 @@ import {
   Sprout,
   X,
 } from 'lucide-react'
+import { Consent } from './Consent'
+import { MemoryPanel } from './Memory'
+import { HistoryActions } from './History'
 import { ApiRunner } from './apiRunner'
 import { RunnerSettings, readConfig } from './RunnerSettings'
 import { Scene, pack, pebble, type Pose } from './Pet'
@@ -41,12 +44,14 @@ const icons = {
 const scenarios = Object.keys(titles) as Sample[]
 const builtin = new SampleRunner()
 function group(t: Task): Tab {
+  if (t.remote?.calendarOnly) return 'History'
   if (['partial', 'failed', 'needs_input'].includes(t.job.state)) return 'Needs attention'
   return ['completed', 'stopped'].includes(t.job.state) ? 'History' : 'Active'
 }
 function status(t: Task) {
   if (t.remote?.pending?.command === 'stop' || t.remote?.conflict === 'stop')
     return 'Stop pending confirmation'
+  if (t.remote?.calendarOnly) return 'partial · calendar only'
   return t.job.state.replace('_', ' ')
 }
 function last(t: Task) {
@@ -145,6 +150,8 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
   const pet = [...pack, ...library].find((item) => item.id === prefs.petId) ?? pebble
   const patch = (p: Partial<Preferences>) => set((old) => ({ ...old, ...p }))
   const [page, go] = useState<Page>(prefs.ready ? 'launcher' : 'welcome')
+  const [panel, show] = useState<'Appearance' | 'Connections' | 'Memory'>('Appearance')
+  const [message, announce] = useState('')
   const [tab, select] = useState<Tab>('Active')
   const [selected, pick] = useState<Task>()
   const [back, remember] = useState<Page>('welcome')
@@ -152,6 +159,13 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
   const heading = useRef<HTMLElement>(null)
   const revision = useSyncExternalStore(runner.subscribe, runner.snapshot)
   const all = runner.tasks
+  useLayoutEffect(() => {
+    if (selected && !all.includes(selected)) {
+      pick(undefined)
+      if (page === 'detail') go('activity')
+      if (back === 'detail') remember('activity')
+    }
+  }, [revision, selected, page, back, all])
   const active = all.filter((t) => group(t) === 'Active')
   const attention = all.filter((t) => group(t) === 'Needs attention')
   function currentPose(): Pose {
@@ -166,10 +180,12 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
   }
   const pose = currentPose()
   function settings() {
+    show('Appearance')
     remember(page)
     go('settings')
   }
   function activity(tab: Tab) {
+    announce('')
     select(tab)
     go('activity')
   }
@@ -187,6 +203,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
     } else if (page === 'detail') activity(selected ? group(selected) : 'Active')
   }
   function view(t: Task) {
+    if (t.deleting) return
     pick(t)
     go('detail')
   }
@@ -366,8 +383,15 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                 <button className="primary try" onClick={() => start('standard')}>
                   Try sample <ArrowRight />
                 </button>
-                <button className="connect" aria-label="Connect account" disabled>
-                  Connect account <small>Stage B</small>
+                <button
+                  className="connect"
+                  aria-label="Connect account"
+                  onClick={() => {
+                    settings()
+                    show('Connections')
+                  }}
+                >
+                  Connect account
                 </button>
                 <button
                   className="skip"
@@ -388,54 +412,75 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                 <h1>Settings</h1>
                 <button onClick={dismiss}>Done</button>
               </div>
+              <div className="filters">
+                {(['Appearance', 'Connections', 'Memory'] as const).map((name) => (
+                  <button key={name} aria-pressed={panel === name} onClick={() => show(name)}>
+                    {name}
+                  </button>
+                ))}
+              </div>
               <RunnerSettings
                 config={config}
                 apply={(next) => {
+                  if (
+                    config.enabled === next.enabled &&
+                    config.base === next.base &&
+                    config.token === next.token
+                  )
+                    return
                   configure(next)
                   connect(next.enabled ? new ApiRunner(next) : null)
                   pick(undefined)
                   if (back === 'detail') remember('activity')
                 }}
               />
-              {gallery}
-              <h3>Appearance</h3>
-              <div className="toggles">
-                {patchToggle('Plain icon', 'plain')}
-                {patchToggle('Hide pet', 'hidden')}
-                {patchToggle('Reduced motion', 'reduced')}
-                {patchToggle('Always on top', 'onTop')}
-              </div>
-              <label>
-                Pet size
-                <select value={prefs.size} onChange={(e) => patch({ size: e.target.value })}>
-                  <option value="small">Small</option>
-                  <option value="medium">Medium</option>
-                  <option value="large">Large</option>
-                </select>
-              </label>
-              {isTauri() && (
-                <button
-                  onKeyDown={(e) => {
-                    const d: Record<string, number[]> = {
-                      ArrowLeft: [-30, 0],
-                      ArrowRight: [30, 0],
-                      ArrowUp: [0, -30],
-                      ArrowDown: [0, 30],
-                    }
-                    const delta = d[e.key]
-                    if (delta) {
-                      e.preventDefault()
-                      void invoke('nudge', { dx: delta[0], dy: delta[1] })
-                    }
-                  }}
-                >
-                  Move pet with arrow keys
-                </button>
+              {panel === 'Connections' ? (
+                <Consent key={config.scope} api={remote?.workspace} />
+              ) : panel === 'Memory' ? (
+                <MemoryPanel key={config.scope} api={remote?.workspace} />
+              ) : (
+                <>
+                  {gallery}
+                  <h3>Appearance</h3>
+                  <div className="toggles">
+                    {patchToggle('Plain icon', 'plain')}
+                    {patchToggle('Hide pet', 'hidden')}
+                    {patchToggle('Reduced motion', 'reduced')}
+                    {patchToggle('Always on top', 'onTop')}
+                  </div>
+                  <label>
+                    Pet size
+                    <select value={prefs.size} onChange={(e) => patch({ size: e.target.value })}>
+                      <option value="small">Small</option>
+                      <option value="medium">Medium</option>
+                      <option value="large">Large</option>
+                    </select>
+                  </label>
+                  {isTauri() && (
+                    <button
+                      onKeyDown={(e) => {
+                        const d: Record<string, number[]> = {
+                          ArrowLeft: [-30, 0],
+                          ArrowRight: [30, 0],
+                          ArrowUp: [0, -30],
+                          ArrowDown: [0, 30],
+                        }
+                        const delta = d[e.key]
+                        if (delta) {
+                          e.preventDefault()
+                          void invoke('nudge', { dx: delta[0], dy: delta[1] })
+                        }
+                      }}
+                    >
+                      Move pet with arrow keys
+                    </button>
+                  )}
+                  <p>
+                    Appearance and draft edits stay on this device. Synthetic API jobs persist on the
+                    local server.
+                  </p>
+                </>
               )}
-              <p>
-                Appearance and draft edits stay on this device. Synthetic API jobs persist on the local
-                server.
-              </p>
             </>
           )}
           {page === 'activity' && (
@@ -449,24 +494,36 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                 ))}
               </div>
               <h2>{tab}</h2>
+              <p role="status">{message}</p>
               {all
                 .filter((t) => group(t) === tab)
                 .map((task) => (
-                  <button className="task" key={task.job.job_id} onClick={() => view(task)}>
-                    <b>
-                      {task.meeting?.title ?? titles[task.sample]}{' '}
-                      <span className="pill" data-state={task.job.state}>
-                        {status(task)}
+                  <Fragment key={task.job.job_id}>
+                    <button className="task" disabled={task.deleting} onClick={() => view(task)}>
+                      <b>
+                        {task.meeting?.title ?? titles[task.sample]}{' '}
+                        <span className="pill" data-state={task.job.state}>
+                          {status(task)}
+                        </span>
+                      </b>
+                      <span>
+                        {runner.position(task) ? 'Queue position ' + runner.position(task) : last(task)}
                       </span>
-                    </b>
-                    <span>
-                      {runner.position(task) ? 'Queue position ' + runner.position(task) : last(task)}
-                    </span>
-                    <small>
-                      {task.inputs.account} ·{' '}
-                      {new Date(task.events.at(-1)?.timestamp_utc ?? Date.now()).toLocaleTimeString()}
-                    </small>
-                  </button>
+                      <small>
+                        {task.inputs.account} ·{' '}
+                        {new Date(task.events.at(-1)?.timestamp_utc ?? Date.now()).toLocaleTimeString()}
+                      </small>
+                    </button>
+                    {tab === 'History' && (
+                      <HistoryActions
+                        task={task}
+                        runner={runner}
+                        removed={() => {
+                          announce('Job deleted.')
+                        }}
+                      />
+                    )}
+                  </Fragment>
                 ))}
               {!all.some((t) => group(t) === tab) && (
                 <div className="empty">

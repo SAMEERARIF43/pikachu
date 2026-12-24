@@ -12,6 +12,8 @@ export interface Marks {
 
 export interface Task {
   remote?: {
+    calendarOnly?: boolean
+    gmailRetry?: { authorization: string; version: number }
     cursor: number
     confirmed: number
     submitted: boolean
@@ -21,6 +23,7 @@ export interface Task {
     choices: string[]
     controls: import('./api').Action[]
   }
+  deleting?: boolean
   request_key: string
   sample: Sample
   job: Job
@@ -280,10 +283,25 @@ export class SampleRunner {
     this.enqueue(task)
   }
 
+  protected remove(task: Task) {
+    const index = this.tasks.indexOf(task)
+    if (index < 0) return
+    this.tasks.splice(index, 1)
+    if (this.latest === task) delete this.latest
+    try {
+      sessionStorage.removeItem('pebble.brief.' + task.job.job_id)
+    } finally {
+      this.notify()
+    }
+  }
+  async deleteJob(task: Task) {
+    this.remove(task)
+  }
+
   save(task: Task, draft: MeetingBrief['draft']) {
     if (!task.brief?.draft || task.job.state !== 'completed') return
     const updated = verifyBrief(task.job, { ...task.brief, draft }, task.sources)
-    sessionStorage.setItem('pebble.brief.' + task.job.job_id, JSON.stringify(updated))
+    if (!task.remote) sessionStorage.setItem('pebble.brief.' + task.job.job_id, JSON.stringify(updated))
     task.brief = updated
     delete task.edit
     task.discarded = !draft

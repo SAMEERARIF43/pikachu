@@ -8,11 +8,14 @@ import { origin } from './api'
 afterEach(() => vi.unstubAllGlobals())
 const button = (name: string) => screen.getByRole('button', { name })
 
-function enabled() {
-  localStorage.setItem(
-    'pebble.synthetic',
-    JSON.stringify({ enabled: true, base: 'http://127.0.0.1:8000', token: 'test', scope: 'tests' }),
-  )
+async function enabled() {
+  fireEvent.click(button('Settings'))
+  fireEvent.change(screen.getByLabelText('Runner mode'), { target: { value: 'api' } })
+  fireEvent.change(screen.getByLabelText('Bearer token'), { target: { value: 'test' } })
+  fireEvent.click(screen.getByLabelText(/browser session only/))
+  fireEvent.click(button('Save runner'))
+  await screen.findByText('Runner saved for this session.')
+  fireEvent.click(button('Done'))
 }
 function service(complete: boolean) {
   const { job, events, brief } = samples.standard.expected
@@ -50,9 +53,9 @@ function service(complete: boolean) {
 }
 
 it('T07 keeps Stop pending confirmation visible after a failed request', async () => {
-  enabled()
   service(false)
   render(<App />)
+  await enabled()
   fireEvent.click(button('Try sample'))
   await screen.findByText('running')
   fireEvent.click(button('Stop'))
@@ -63,13 +66,13 @@ it('T07 keeps Stop pending confirmation visible after a failed request', async (
 
 it('T10 uses the API keyboard-only with a hidden pet and separate draft ID', async () => {
   const user = userEvent.setup()
-  enabled()
   localStorage.setItem(
     'pebble.preferences',
     JSON.stringify({ hidden: true, plain: true, reduced: true }),
   )
   const request = service(true)
   const { container } = render(<App />)
+  await enabled()
   async function press(target: HTMLElement) {
     for (let i = 0; i < 24 && document.activeElement !== target; i++) await user.tab()
     expect(target).toHaveFocus()
@@ -93,7 +96,9 @@ it('defaults to local mode and restricts bearer destinations to loopback', async
   fireEvent.change(mode, { target: { value: 'api' } })
   expect(screen.getByLabelText('API base URL')).toHaveValue('http://127.0.0.1:8000')
   fireEvent.change(screen.getByLabelText('Bearer token'), { target: { value: 'test' } })
+  fireEvent.click(screen.getByLabelText(/browser session only/))
   fireEvent.click(button('Save runner'))
+  await screen.findByText('Runner saved for this session.')
   expect(request).toHaveBeenCalledTimes(1)
   expect(() => origin('http://localhost.example')).toThrow()
   expect(() => origin('http://localhost@evil.example')).toThrow()

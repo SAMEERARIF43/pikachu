@@ -1,3 +1,4 @@
+import { Workspace } from './workspace'
 import type { Job, JobEvent } from '@pikachu/contracts'
 import { acceptEvent, parse, verifyBrief } from './contracts'
 import { ApiError, Client, type Action, type Connection, type Snapshot } from './api'
@@ -39,6 +40,7 @@ function remoteTask(sample: Sample, request_key: string): Task {
 }
 
 export class ApiRunner extends SampleRunner {
+  readonly workspace: Workspace
   private client: Client
   private storage: string
   private historyDeferred = false
@@ -48,7 +50,8 @@ export class ApiRunner extends SampleRunner {
   historyError = ''
   constructor(connection: Connection) {
     super()
-    this.client = new Client(connection)
+    this.workspace = new Workspace(connection)
+    this.client = this.workspace
     this.storage = 'pebble.api.jobs.' + connection.scope
   }
   private persist() {
@@ -137,6 +140,38 @@ export class ApiRunner extends SampleRunner {
     this.sync(task)
     return task
   }
+  override async deleteJob(t: Task) {
+    if (t.deleting) throw Error('Already deleting')
+    t.deleting = true
+    this.notify()
+    try {
+      await this.workspace.deleteJob(t.job.job_id)
+    } catch (error) {
+      delete t.deleting
+      this.notify()
+      throw error
+    }
+    this.historyRequest?.abort()
+    this.requests.get(t)?.abort()
+    this.requests.delete(t)
+    clearTimeout(this.retries.get(t))
+    this.retries.delete(t)
+    this.remove(t)
+    this.persist()
+  }
+  retryGmail(t: Task, authorization: string) {
+    const r = t.remote
+    if (!r || r.pending || r.calendarOnly || !r.controls.includes('retry') || t.job.state !== 'partial')
+      return
+    r.gmailRetry = { authorization, version: t.job.version + 1 }
+    this.send(t, 'retry')
+  }
+  acceptCalendar(t: Task) {
+    if (!t.remote || t.job.state !== 'partial' || !t.brief) return
+    t.remote.calendarOnly = true
+    this.publish(t)
+  }
+
   override pause(t: Task) {
     this.send(t, 'pause')
   }
@@ -170,6 +205,7 @@ export class ApiRunner extends SampleRunner {
     )
       throw Error('Stale snapshot')
     if (j.version > t.job.version) {
+      delete r.calendarOnly
       delete t.marks.t_first_useful_result
       delete t.marks.t_verified_completion
       t.events = []
@@ -233,7 +269,19 @@ export class ApiRunner extends SampleRunner {
     const draft = s.artifacts.find((a) => a.kind === 'draft')
     if (!brief || !t.meeting) throw Error('Missing brief')
     const allowed = new Set([t.meeting.event_id])
-    if (t.inputs.gmail === 'granted')
+    const retry = t.remote?.gmailRetry
+    let mail = t.inputs.gmail === 'granted'
+    if (t.sample === 'revoked-gmail' && s.state === 'completed' && retry?.version === s.version) {
+      const grants = await this.workspace.grants(signal)
+      mail = grants.some(
+        (g) =>
+          g.authorization_id === retry.authorization &&
+          g.service === 'gmail' &&
+          g.status === 'connected' &&
+          g.account.toLowerCase() === t.inputs.account.toLowerCase(),
+      )
+    }
+    if (mail)
       for (const m of t.inputs.messages) if (m.sender === t.meeting.organizer) allowed.add(m.source_id)
     const b = verifyBrief(t.job, await this.client.artifact(brief, signal), allowed)
     if (
@@ -302,6 +350,7 @@ export class ApiRunner extends SampleRunner {
         if (!(e instanceof ApiError && e.status === 409)) throw e
         // A definitive rejection must never retry against a different revision.
         delete r.pending
+        if (cmd.command === 'retry') delete r.gmailRetry
         r.conflict = cmd.command
         this.publish(t)
         await this.follow(t, signal, true)

@@ -1,3 +1,5 @@
+import { isTauri } from '@tauri-apps/api/core'
+import { storeCredential } from './desktop'
 import { useState } from 'react'
 import { origin, type Connection } from './api'
 
@@ -6,30 +8,41 @@ export interface Config extends Connection {
 }
 const key = 'pebble.synthetic'
 export function readConfig(): Config {
+  let base = 'http://127.0.0.1:8000'
   try {
-    const v = JSON.parse(localStorage.getItem(key) ?? 'null')
-    if (
-      v &&
-      typeof v.token === 'string' &&
-      typeof v.scope === 'string' &&
-      typeof v.enabled === 'boolean'
-    )
-      return { ...v, base: origin(v.base) }
+    const raw = localStorage.getItem(key)
+    if (raw) {
+      localStorage.removeItem(key)
+      base = origin(JSON.parse(raw).base)
+      localStorage.setItem(key, JSON.stringify({ base }))
+    }
   } catch {
-    /* Invalid configuration always falls back to offline samples. */
+    /* Never rehydrate a legacy bearer. */
   }
-  return { enabled: false, base: 'http://127.0.0.1:8000', token: '', scope: '' }
+  return { enabled: false, base, token: '', scope: '' }
+}
+
+// Re-entering the same high-entropy session restores its cursor namespace.
+// Never use a persisted user-supplied ID to select another session's jobs.
+async function namespace(base: string, token: string) {
+  if (!crypto.subtle) return crypto.randomUUID()
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(base + '\n' + token))
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 export function RunnerSettings({ config, apply }: { config: Config; apply: (v: Config) => void }) {
   const [enabled, mode] = useState(config.enabled)
   const [base, url] = useState(config.base)
   const [token, secret] = useState(config.token)
+  const [session, consent] = useState(config.enabled)
+  const [remember, persist] = useState(false)
+  const [busy, setBusy] = useState(false)
   const [notice, say] = useState('')
   return (
     <form
       className="runner-settings"
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault()
+        const form = e.currentTarget
         let normalized: string
         try {
           normalized = origin(base)
@@ -37,63 +50,89 @@ export function RunnerSettings({ config, apply }: { config: Config; apply: (v: C
           return say('Use http://127.0.0.1 or http://localhost with a local port.')
         }
         if (enabled && !token.trim()) return say('Enter a bearer token.')
-        const scope =
-          config.scope && config.token === token.trim() && config.base === normalized
-            ? config.scope
-            : crypto.randomUUID()
-        const value = { scope, enabled, base: normalized, token: token.trim() }
+        if (enabled && !isTauri() && !session) return say('Confirm session-only use first.')
+        if (busy) return
+        setBusy(true)
         try {
-          localStorage.setItem(key, JSON.stringify(value))
+          const credential = enabled ? token.trim() : ''
+          const scope = enabled ? await namespace(normalized, credential) : ''
+          if (!form.isConnected) return
+          localStorage.setItem(key, JSON.stringify({ base: normalized }))
+          let warning = ''
+          if (enabled && isTauri() && remember) {
+            try {
+              await storeCredential(normalized, credential)
+            } catch {
+              warning = 'Keychain unavailable. Token kept in memory only.'
+            }
+          }
+          if (!form.isConnected) return
+          secret(credential)
+          apply({ scope, enabled, base: normalized, token: credential })
+          say(warning || (enabled ? 'Runner saved for this session.' : 'Local sample enabled.'))
         } catch {
-          return say('Settings could not be saved.')
+          say('Could not configure the runner.')
+        } finally {
+          setBusy(false)
         }
-        apply(value)
-        say('Runner saved.')
       }}
     >
-      <label>
-        Runner mode
-        <select
-          value={enabled ? 'api' : 'local'}
-          onChange={(e) => {
-            mode(e.target.value === 'api')
-            say('')
-          }}
-        >
-          <option value="local">Local sample</option>
-          <option value="api">Synthetic API</option>
-        </select>
-      </label>
-      {enabled && (
-        <>
-          <label>
-            API base URL
-            <input
-              type="url"
-              required
-              value={base}
-              onChange={(e) => {
-                url(e.target.value)
-                secret('')
-              }}
-            />
-          </label>
-          <label>
-            Bearer token
-            <input
-              type="password"
-              autoComplete="off"
-              value={token}
-              onChange={(e) => secret(e.target.value)}
-            />
-          </label>
-          <small>
-            Use a disposable synthetic token. Stored in local storage on this device. Clear the token and
-            save Local sample to forget it.
-          </small>
-        </>
-      )}
-      <button type="submit">Save runner</button>
+      <fieldset disabled={busy}>
+        <label>
+          Runner mode
+          <select
+            value={enabled ? 'api' : 'local'}
+            onChange={(e) => {
+              mode(e.target.value === 'api')
+              say('')
+            }}
+          >
+            <option value="local">Local sample</option>
+            <option value="api">Synthetic API</option>
+          </select>
+        </label>
+        {enabled && (
+          <>
+            <label>
+              API base URL
+              <input
+                type="url"
+                required
+                value={base}
+                onChange={(e) => {
+                  url(e.target.value)
+                  secret('')
+                }}
+              />
+            </label>
+            <label>
+              Bearer token
+              <input
+                type="password"
+                autoComplete="off"
+                value={token}
+                onChange={(e) => secret(e.target.value)}
+              />
+            </label>
+            <small>
+              Use a disposable API token, never a Google password. Reloading clears in-memory
+              credentials. Server jobs may continue.
+            </small>
+            {isTauri() ? (
+              <label className="toggle">
+                <input type="checkbox" checked={remember} onChange={(e) => persist(e.target.checked)} />
+                Request Keychain storage (preview)
+              </label>
+            ) : (
+              <label className="toggle">
+                <input type="checkbox" checked={session} onChange={(e) => consent(e.target.checked)} />
+                Use token for this browser session only
+              </label>
+            )}
+          </>
+        )}
+        <button type="submit">Save runner</button>
+      </fieldset>
       <small role="status">{notice}</small>
     </form>
   )
