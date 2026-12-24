@@ -1,0 +1,19 @@
+{
+  "name": "pikachu",
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "apps/desktop",
+    "packages/contracts"
+  ],
+  "scripts": {
+    "schema": "node packages/contracts/src/export.ts",
+    "test": "tsc --noEmit && node --test packages/contracts/src/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "5.9"
+  }
+}

@@ -1,0 +1,635 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:pikachu:contracts:v1",
+  "definitions": {
+    "JobState": {
+      "type": "string",
+      "enum": [
+        "sending",
+        "offline",
+        "queued",
+        "running",
+        "needs_input",
+        "pausing",
+        "paused",
+        "stopping",
+        "stopped",
+        "partial",
+        "failed",
+        "completed"
+      ]
+    },
+    "Job": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "job_id",
+        "version",
+        "state",
+        "last_sequence"
+      ],
+      "properties": {
+        "job_id": {
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "type": "string"
+        },
+        "version": {
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/definitions/JobState"
+        },
+        "last_sequence": {
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        }
+      }
+    },
+    "JobEvent": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "job_id",
+        "revision",
+        "sequence",
+        "timestamp_utc",
+        "type",
+        "step",
+        "display_key"
+      ],
+      "properties": {
+        "job_id": {
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "sequence": {
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "timestamp_utc": {
+          "format": "date-time",
+          "pattern": "Z$",
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "step_started",
+            "evidence_ready",
+            "input_needed",
+            "delayed",
+            "pausing",
+            "paused",
+            "resumed",
+            "stopping",
+            "stopped",
+            "partial",
+            "failed",
+            "completed"
+          ]
+        },
+        "step": {
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "type": "string"
+        },
+        "display_key": {
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "type": "string"
+        },
+        "artifact_id": {
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "type": "string"
+        }
+      }
+    },
+    "TimingEvent": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "job_id",
+        "revision",
+        "type",
+        "elapsed_ms"
+      ],
+      "properties": {
+        "job_id": {
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "local_reaction",
+            "receipt",
+            "first_evidence",
+            "verified_completion"
+          ]
+        },
+        "elapsed_ms": {
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "type": "number"
+        }
+      }
+    },
+    "Evidence": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "source_id",
+        "kind",
+        "account",
+        "timestamp_utc",
+        "locator",
+        "excerpt"
+      ],
+      "properties": {
+        "source_id": {
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "calendar",
+            "gmail"
+          ]
+        },
+        "account": {
+          "format": "email",
+          "type": "string"
+        },
+        "timestamp_utc": {
+          "format": "date-time",
+          "pattern": "Z$",
+          "type": "string"
+        },
+        "locator": {
+          "format": "uri",
+          "type": "string"
+        },
+        "excerpt": {
+          "pattern": "\\S",
+          "type": "string"
+        }
+      }
+    },
+    "Meeting": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "event_id",
+        "title",
+        "starts_at_utc",
+        "time_zone",
+        "organizer",
+        "participants"
+      ],
+      "properties": {
+        "event_id": {
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "type": "string"
+        },
+        "title": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "starts_at_utc": {
+          "format": "date-time",
+          "pattern": "Z$",
+          "type": "string"
+        },
+        "time_zone": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "organizer": {
+          "format": "email",
+          "type": "string"
+        },
+        "participants": {
+          "minItems": 1,
+          "uniqueItems": true,
+          "type": "array",
+          "items": {
+            "format": "email",
+            "type": "string"
+          }
+        }
+      }
+    },
+    "PrivateDraft": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "job_id",
+        "revision",
+        "kind",
+        "recipient",
+        "subject",
+        "body",
+        "source_ids"
+      ],
+      "properties": {
+        "job_id": {
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "kind": {
+          "const": "private",
+          "type": "string"
+        },
+        "recipient": {
+          "format": "email",
+          "type": "string"
+        },
+        "subject": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "body": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "source_ids": {
+          "minItems": 1,
+          "uniqueItems": true,
+          "type": "array",
+          "items": {
+            "pattern": "^[a-zA-Z0-9._-]+$",
+            "type": "string"
+          }
+        },
+        "message_id": {
+          "not": {}
+        }
+      }
+    },
+    "MeetingBrief": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "job_id",
+        "revision",
+        "artifact_id",
+        "retrieved_at_utc",
+        "meeting",
+        "last_decision",
+        "commitments",
+        "suggested_agenda",
+        "missing_context",
+        "evidence",
+        "draft"
+      ],
+      "properties": {
+        "job_id": {
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "artifact_id": {
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "type": "string"
+        },
+        "retrieved_at_utc": {
+          "format": "date-time",
+          "pattern": "Z$",
+          "type": "string"
+        },
+        "meeting": {
+          "$ref": "#/definitions/Meeting"
+        },
+        "last_decision": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "statement",
+                "source_ids"
+              ],
+              "properties": {
+                "statement": {
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "source_ids": {
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "type": "array",
+                  "items": {
+                    "pattern": "^[a-zA-Z0-9._-]+$",
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "commitments": {
+          "type": "array",
+          "items": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "owner",
+              "deliverable",
+              "due_date",
+              "source_ids"
+            ],
+            "properties": {
+              "owner": {
+                "anyOf": [
+                  {
+                    "pattern": "\\S",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "deliverable": {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "due_date": {
+                "anyOf": [
+                  {
+                    "format": "date",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "source_ids": {
+                "minItems": 1,
+                "uniqueItems": true,
+                "type": "array",
+                "items": {
+                  "pattern": "^[a-zA-Z0-9._-]+$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "suggested_agenda": {
+          "maxItems": 3,
+          "type": "array",
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          }
+        },
+        "missing_context": {
+          "type": "array",
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          }
+        },
+        "evidence": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Evidence"
+          }
+        },
+        "draft": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PrivateDraft"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "Scenario": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "now_utc",
+        "time_zone",
+        "account",
+        "request",
+        "calendar",
+        "messages",
+        "gmail",
+        "expected"
+      ],
+      "properties": {
+        "now_utc": {
+          "format": "date-time",
+          "pattern": "Z$",
+          "type": "string"
+        },
+        "time_zone": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "account": {
+          "format": "email",
+          "type": "string"
+        },
+        "request": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "calendar": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Meeting"
+          }
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "source_id",
+              "sender",
+              "sent_at_utc",
+              "body"
+            ],
+            "properties": {
+              "source_id": {
+                "pattern": "^[a-zA-Z0-9._-]+$",
+                "type": "string"
+              },
+              "sender": {
+                "format": "email",
+                "type": "string"
+              },
+              "sent_at_utc": {
+                "format": "date-time",
+                "pattern": "Z$",
+                "type": "string"
+              },
+              "body": {
+                "pattern": "\\S",
+                "type": "string"
+              }
+            }
+          }
+        },
+        "gmail": {
+          "type": "string",
+          "enum": [
+            "granted",
+            "revoked_during_fetch"
+          ]
+        },
+        "redirect": {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "request",
+            "after_sequence",
+            "expected_version",
+            "late_event"
+          ],
+          "properties": {
+            "request": {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "after_sequence": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "expected_version": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "late_event": {
+              "$ref": "#/definitions/JobEvent"
+            }
+          }
+        },
+        "expected": {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "job",
+            "choices",
+            "actions",
+            "brief",
+            "events",
+            "timings"
+          ],
+          "properties": {
+            "job": {
+              "$ref": "#/definitions/Job"
+            },
+            "choices": {
+              "uniqueItems": true,
+              "type": "array",
+              "items": {
+                "pattern": "^[a-zA-Z0-9._-]+$",
+                "type": "string"
+              }
+            },
+            "actions": {
+              "uniqueItems": true,
+              "type": "array",
+              "items": {
+                "pattern": "^[a-zA-Z0-9._-]+$",
+                "type": "string"
+              }
+            },
+            "brief": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/MeetingBrief"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "events": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/JobEvent"
+              }
+            },
+            "timings": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/TimingEvent"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "anyOf": [
+    {
+      "$ref": "#/definitions/JobState"
+    },
+    {
+      "$ref": "#/definitions/Job"
+    },
+    {
+      "$ref": "#/definitions/JobEvent"
+    },
+    {
+      "$ref": "#/definitions/TimingEvent"
+    },
+    {
+      "$ref": "#/definitions/Evidence"
+    },
+    {
+      "$ref": "#/definitions/Meeting"
+    },
+    {
+      "$ref": "#/definitions/PrivateDraft"
+    },
+    {
+      "$ref": "#/definitions/MeetingBrief"
+    },
+    {
+      "$ref": "#/definitions/Scenario"
+    }
+  ]
+}

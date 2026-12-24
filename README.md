@@ -1,3 +1,23 @@
+# Pikachu desktop pet assistant
+
+[docs/PRD.md](docs/PRD.md) is the product source of truth. Stage A, days 1–3 covers contracts and offline test data. The desktop and API folders reserve future packages. Neither has a runnable entry point.
+
+## Local checks
+
+Use Node.js 24 and npm 11. Run `npm ci`, then `npm test` from the root. Tests type-check the shared package and exercise every JSON scenario in [fixtures/northwind](fixtures/northwind). All names, timestamps and sample links are synthetic. The tests require no network, credentials, Rust build or Python service.
+
+## Shared contracts
+
+Edit [schema.ts](packages/contracts/src/schema.ts), run `npm run schema` and commit the generated [Draft 7 schema](packages/contracts/schema.json). Select the required definition with a fragment such as `#/definitions/JobEvent`. Enable format validation. The TypeScript `parse` helper checks individual shapes. Ordering and references require additional context.
+
+- Start at version 1 and sequence 0. On a matching expected version, a change of intent increments the version by one. The envelope revision must equal the current version. The next sequence stays contiguous across revisions. Reject duplicates and gaps before applying a result.
+- The local sample uses the same job events as a future SSE stream. A local receipt means the sample was accepted locally. The sample never contacts a server.
+- Measure elapsed milliseconds with a monotonic clock from submission of each revision. UTC timestamps describe events separately. Unreached milestones are absent.
+- Pass `verifyBrief` the independently retrieved IDs for the selected account and revision. Never authorize a source from the generated answer itself. Local `sample://` locators identify bundled entries, not external URLs.
+- Each fixture contains input calendar events and email records plus an `expected` snapshot, events, timings and available actions. The redirect includes a deliberately late event that must be rejected. Revoked Gmail input represents unavailable data and must never appear in the partial result.
+
+---
+
 # Agentic AI Frameworks Skeleton
 
 > ⭐ **If this helps you, please star the repo.** It helps more developers find it.

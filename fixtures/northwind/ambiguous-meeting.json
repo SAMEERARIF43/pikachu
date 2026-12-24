@@ -1,0 +1,132 @@
+{
+  "now_utc": "2026-06-09T16:00:00Z",
+  "time_zone": "America/Los_Angeles",
+  "account": "sam@example.com",
+  "request": "Get me ready for my next client meeting and draft a follow-up.",
+  "calendar": [
+    {
+      "event_id": "standup",
+      "title": "Internal stand-up",
+      "starts_at_utc": "2026-06-09T16:15:00Z",
+      "time_zone": "America/Los_Angeles",
+      "organizer": "dev@example.com",
+      "participants": [
+        "sam@example.com",
+        "dev@example.com"
+      ]
+    },
+    {
+      "event_id": "northwind",
+      "title": "Northwind review",
+      "starts_at_utc": "2026-06-09T17:00:00Z",
+      "time_zone": "America/Los_Angeles",
+      "organizer": "alex.chen@northwind.example",
+      "participants": [
+        "sam@example.com",
+        "alex.chen@northwind.example"
+      ]
+    },
+    {
+      "event_id": "alpine",
+      "title": "Alpine review",
+      "starts_at_utc": "2026-06-12T18:00:00Z",
+      "time_zone": "America/Los_Angeles",
+      "organizer": "alex.lee@alpine.example",
+      "participants": [
+        "sam@example.com",
+        "alex.lee@alpine.example"
+      ]
+    },
+    {
+      "event_id": "alpine-tuesday",
+      "title": "Alpine kickoff",
+      "starts_at_utc": "2026-06-09T17:00:00Z",
+      "time_zone": "America/Los_Angeles",
+      "organizer": "alex.lee@alpine.example",
+      "participants": [
+        "sam@example.com",
+        "alex.lee@alpine.example"
+      ]
+    }
+  ],
+  "messages": [
+    {
+      "source_id": "nw-old",
+      "sender": "alex.chen@northwind.example",
+      "sent_at_utc": "2026-06-04T19:00:00Z",
+      "body": "I will deliver the Northwind prototypes on Friday, June 12."
+    },
+    {
+      "source_id": "nw-new",
+      "sender": "alex.chen@northwind.example",
+      "sent_at_utc": "2026-06-08T19:00:00Z",
+      "body": "Correction for Northwind. I will deliver the prototypes on Monday, June 15 instead of Friday, June 12."
+    },
+    {
+      "source_id": "al-plan",
+      "sender": "alex.lee@alpine.example",
+      "sent_at_utc": "2026-06-08T19:00:00Z",
+      "body": "I will bring Alpine packaging samples to our Friday review on June 12."
+    }
+  ],
+  "gmail": "granted",
+  "expected": {
+    "job": {
+      "job_id": "job-ambiguous-meeting",
+      "version": 1,
+      "state": "needs_input",
+      "last_sequence": 3
+    },
+    "choices": [
+      "northwind",
+      "alpine-tuesday"
+    ],
+    "actions": [
+      "choose_meeting"
+    ],
+    "brief": null,
+    "events": [
+      {
+        "job_id": "job-ambiguous-meeting",
+        "revision": 1,
+        "sequence": 1,
+        "timestamp_utc": "2026-06-09T16:00:00.500Z",
+        "type": "queued",
+        "step": "request",
+        "display_key": "job.queued"
+      },
+      {
+        "job_id": "job-ambiguous-meeting",
+        "revision": 1,
+        "sequence": 2,
+        "timestamp_utc": "2026-06-09T16:00:01.000Z",
+        "type": "step_started",
+        "step": "calendar",
+        "display_key": "calendar.search"
+      },
+      {
+        "job_id": "job-ambiguous-meeting",
+        "revision": 1,
+        "sequence": 3,
+        "timestamp_utc": "2026-06-09T16:00:01.500Z",
+        "type": "input_needed",
+        "step": "calendar",
+        "display_key": "calendar.choose_meeting"
+      }
+    ],
+    "timings": [
+      {
+        "job_id": "job-ambiguous-meeting",
+        "revision": 1,
+        "type": "local_reaction",
+        "elapsed_ms": 25
+      },
+      {
+        "job_id": "job-ambiguous-meeting",
+        "revision": 1,
+        "type": "receipt",
+        "elapsed_ms": 500
+      }
+    ]
+  }
+}
