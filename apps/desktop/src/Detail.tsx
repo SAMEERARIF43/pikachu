@@ -4,7 +4,11 @@ import {
   Check,
   ChevronRight,
   Copy,
-  FileText,
+  LockKeyhole,
+  ListChecks,
+  Lightbulb,
+  History,
+  CircleHelp,
   Mail,
   Pause,
   Play,
@@ -88,7 +92,7 @@ function Draft({ task, initial, runner }: { task: Task; initial: PrivateDraft; r
   return (
     <section className="draft">
       <h3>
-        <FileText />
+        <LockKeyhole />
         Private draft — Nothing sent
       </h3>
       <p>To {draft.recipient}</p>
@@ -148,22 +152,34 @@ function Result({ task, runner }: { task: Task; runner: SampleRunner }) {
   return (
     <>
       <section className="facts">
-        <h3>Last decision</h3>
+        <h3>
+          <History />
+          Last decision
+        </h3>
         <p>{b.last_decision?.statement ?? 'Unknown without email context.'}</p>
-        <h3>Commitments</h3>
+        <h3>
+          <ListChecks />
+          Commitments
+        </h3>
         {b.commitments.length === 0 && <p>Unknown without email context.</p>}
         {b.commitments.map((c) => (
           <p key={c.deliverable}>
             {c.owner ?? 'Owner unknown'} · {c.deliverable} · {c.due_date ?? 'No date confirmed'}
           </p>
         ))}
-        <h3>Suggested agenda</h3>
+        <h3>
+          <Lightbulb />
+          Suggested agenda
+        </h3>
         {b.suggested_agenda.length ? (
           b.suggested_agenda.map((a) => <p key={a}>{a}</p>)
         ) : (
           <p>No suggestions available.</p>
         )}
-        <h3>Missing context</h3>
+        <h3>
+          <CircleHelp />
+          Missing context
+        </h3>
         <p>{b.missing_context.join(' ') || 'No gaps in the selected sample sources.'}</p>
         {task.job.state === 'partial' && (
           <div className="buttons">

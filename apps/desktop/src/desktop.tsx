@@ -3,11 +3,16 @@ import { listen, emitTo } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useRef, useState } from 'react'
 import { Sprout } from 'lucide-react'
-import { colors, VectorPet, type Pose } from './Pet'
+import { pebble, pack, PetView, type Pose } from './Pet'
 
+import { readLibrary } from './importPet'
+import type { Pet } from './pack'
 export const defaults = {
   name: 'Pebble',
-  color: colors.Lilac,
+  color: pebble.accent,
+  petId: pebble.id,
+  glasses: false,
+  flower: false,
   plain: false,
   hidden: false,
   reduced: false,
@@ -25,7 +30,7 @@ export function readPrefs(): Preferences {
   }
 }
 
-export function useDesktop(prefs: Preferences, pose: Pose, panel: (action: string) => void) {
+export function useDesktop(prefs: Preferences, pose: Pose, pet: Pet, panel: (action: string) => void) {
   const callback = useRef(panel)
   callback.current = panel
   const [error, setError] = useState('')
@@ -35,13 +40,16 @@ export function useDesktop(prefs: Preferences, pose: Pose, panel: (action: strin
     } catch {
       setError('Settings could not be saved on this device.')
     }
+  }, [prefs])
+  const { size, ready, hidden, onTop } = prefs
+  useEffect(() => {
     if (isTauri())
       void invoke('configure_pet', {
-        size: prefs.size,
-        hidden: prefs.hidden || !prefs.ready,
-        onTop: prefs.onTop,
+        size,
+        hidden: hidden || !ready,
+        onTop,
       }).catch(() => setError('Could not update the floating pet.'))
-  }, [prefs])
+  }, [size, ready, hidden, onTop])
   useEffect(() => {
     if (!isTauri()) return
     const unlisten = listen<string>('panel', (e) => callback.current(e.payload))
@@ -51,26 +59,31 @@ export function useDesktop(prefs: Preferences, pose: Pose, panel: (action: strin
   }, [])
   useEffect(() => {
     if (!isTauri()) return
-    const send = () => emitTo('pet', 'appearance', { prefs, pose })
+    const send = () => emitTo('pet', 'appearance', { prefs, pose, pet })
     const ready = listen('pet-ready', send)
     void send()
     return () => {
       void ready.then((remove) => remove())
     }
-  }, [prefs, pose])
+  }, [prefs, pose, pet])
   return error
 }
 
 export function FloatingPet() {
-  const [{ prefs, pose }, update] = useState<{ prefs: Preferences; pose: Pose }>({
-    prefs: readPrefs(),
-    pose: 'neutral',
+  type State = { prefs: Preferences; pose: Pose; pet: Pet }
+  const [{ prefs, pose, pet }, update] = useState<State>(() => {
+    const prefs = readPrefs()
+    return {
+      prefs,
+      pose: 'neutral',
+      pet: [...pack, ...readLibrary()].find((p) => p.id === prefs.petId) ?? pebble,
+    }
   })
   const start = useRef<[number, number] | null>(null)
   const dragging = useRef(false)
   useEffect(() => {
     if (!isTauri()) return
-    const ready = listen<{ prefs: Preferences; pose: Pose }>('appearance', (e) => update(e.payload))
+    const ready = listen<State>('appearance', (e) => update(e.payload))
     void ready.then(() => emitTo('main', 'pet-ready'))
     return () => {
       void ready.then((remove) => remove())
@@ -101,7 +114,7 @@ export function FloatingPet() {
         if (!dragging.current && isTauri()) void invoke('launch')
       }}
     >
-      {prefs.plain ? <Sprout className="plain" /> : <VectorPet pose={pose} color={prefs.color} />}
+      {prefs.plain ? <Sprout className="plain" /> : <PetView pet={pet} pose={pose} {...prefs} />}
     </button>
   )
 }
