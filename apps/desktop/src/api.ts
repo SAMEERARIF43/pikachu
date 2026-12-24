@@ -164,6 +164,7 @@ export class Client {
         buffer = frames.pop()!
         if (buffer.length > 65536) throw Error('Invalid frame')
         for (const frame of frames) {
+          if (frame.length > 65536) throw Error('Invalid frame')
           const lines = frame.split(/\r?\n/)
           const data = lines
             .filter((l) => l.startsWith('data:'))

@@ -1,7 +1,7 @@
 import { Workspace } from './workspace'
 import type { Job, JobEvent } from '@pikachu/contracts'
 import { acceptEvent, parse, verifyBrief } from './contracts'
-import { ApiError, Client, type Action, type Connection, type Snapshot } from './api'
+import { ApiError, Client, type Action, type Command, type Connection, type Snapshot } from './api'
 import { SampleRunner, type Task } from './runner'
 import { samples, type Sample } from './samples'
 
@@ -11,6 +11,103 @@ interface Saved {
   request_key: string
   job: Job
   remote: Remote
+}
+const actions = ['pause', 'resume', 'stop', 'clarify', 'change', 'retry'] as const
+const key = (value: unknown): value is string =>
+  typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(value)
+const record = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+const integer = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+const action = (value: unknown): value is Action =>
+  typeof value === 'string' && actions.some((item) => item === value)
+const scenario = (value: unknown): value is Sample =>
+  typeof value === 'string' && Object.hasOwn(samples, value)
+
+function savedCommand(value: unknown, version: number): Command {
+  if (
+    !record(value) ||
+    Object.keys(value).some((k) => !['command', 'command_key', 'expected_version', 'meeting_id'].includes(k))
+  )
+    throw Error('Invalid saved command')
+  const { command, command_key, expected_version, meeting_id } = value
+  if (
+    !action(command) || !key(command_key) || !integer(expected_version) ||
+    expected_version < 1 || expected_version > version
+  )
+    throw Error('Invalid saved command')
+  if (command === 'clarify' || command === 'change') {
+    if (
+      meeting_id !== 'northwind' &&
+      meeting_id !== 'alpine' &&
+      !(command === 'clarify' && meeting_id === 'alpine-tuesday')
+    )
+      throw Error('Invalid saved meeting')
+    return { command, command_key, expected_version, meeting_id }
+  }
+  if (meeting_id !== undefined) throw Error('Unexpected saved meeting')
+  return { command, command_key, expected_version }
+}
+
+function savedJob(value: unknown): Saved {
+  if (
+    !record(value) ||
+    Object.keys(value).some((k) => !['sample', 'request_key', 'job', 'remote'].includes(k))
+  )
+    throw Error('Invalid saved job')
+  const { sample, request_key } = value
+  if (!scenario(sample) || !key(request_key) || !record(value.remote)) throw Error('Invalid saved job')
+  const job = parse('Job', value.job)
+  const r = value.remote
+  if (
+    Object.keys(r).some(
+      (k) => !['calendarOnly', 'gmailRetry', 'cursor', 'confirmed', 'submitted', 'conflict', 'pending', 'error', 'choices', 'controls'].includes(k),
+    ) ||
+    !integer(r.cursor) || r.cursor > job.last_sequence ||
+    typeof r.confirmed !== 'number' || !Number.isFinite(r.confirmed) || r.confirmed < 0 ||
+    typeof r.submitted !== 'boolean' ||
+    !Array.isArray(r.choices) || !r.choices.every(key) ||
+    !Array.isArray(r.controls) || !r.controls.every(action) ||
+    (r.calendarOnly !== undefined && typeof r.calendarOnly !== 'boolean') ||
+    (r.error !== undefined && typeof r.error !== 'string') ||
+    (r.conflict !== undefined && !action(r.conflict)) ||
+    (!r.submitted && (job.version !== 1 || job.last_sequence !== 0 || !['sending', 'offline'].includes(job.state))) ||
+    (r.submitted && ['sending', 'offline'].includes(job.state))
+  ) throw Error('Invalid saved progress')
+  const remote: Remote = {
+    cursor: r.cursor,
+    confirmed: r.confirmed,
+    submitted: r.submitted,
+    choices: r.choices,
+    controls: r.controls,
+  }
+  if (r.calendarOnly !== undefined) remote.calendarOnly = r.calendarOnly
+  if (r.error !== undefined) remote.error = r.error
+  if (r.conflict !== undefined) remote.conflict = r.conflict
+  if (r.pending !== undefined) remote.pending = savedCommand(r.pending, job.version)
+  if (r.gmailRetry !== undefined) {
+    if (
+      !record(r.gmailRetry) ||
+      Object.keys(r.gmailRetry).some((k) => !['authorization', 'version'].includes(k)) ||
+      typeof r.gmailRetry.authorization !== 'string' ||
+      !/^[\w-]{1,128}$/.test(r.gmailRetry.authorization) ||
+      !integer(r.gmailRetry.version) || r.gmailRetry.version < 1
+    )
+      throw Error('Invalid saved retry')
+    remote.gmailRetry = { authorization: r.gmailRetry.authorization, version: r.gmailRetry.version }
+  }
+  return { sample, request_key, job, remote }
+}
+
+function savedJobs(value: unknown): Saved[] {
+  if (!Array.isArray(value)) throw Error('Invalid saved jobs')
+  const rows = value.map(savedJob)
+  if (
+    new Set(rows.map((row) => row.request_key)).size !== rows.length ||
+    new Set(rows.map((row) => row.job.job_id)).size !== rows.length
+  )
+    throw Error('Duplicate saved jobs')
+  return rows
 }
 const active = (job: Job) => ['running', 'queued', 'pausing', 'stopping'].includes(job.state)
 const describe = (e: unknown) =>
@@ -47,7 +144,10 @@ export class ApiRunner extends SampleRunner {
   private historyRequest?: AbortController
   private requests = new Map<Task, AbortController>()
   private retries = new Map<Task, ReturnType<typeof setTimeout>>()
+  private emergencyStops = new Map<Task, AbortController>()
+  private emergencyTimers = new Map<Task, ReturnType<typeof setTimeout>>()
   historyError = ''
+  recoveryBlocked = false
   constructor(connection: Connection) {
     super()
     this.workspace = new Workspace(connection)
@@ -55,6 +155,7 @@ export class ApiRunner extends SampleRunner {
     this.storage = 'pebble.api.jobs.' + connection.scope
   }
   private persist() {
+    if (this.recoveryBlocked) return
     try {
       localStorage.setItem(
         this.storage,
@@ -68,24 +169,33 @@ export class ApiRunner extends SampleRunner {
         ),
       )
     } catch {
-      this.historyError = 'Could not save API progress locally.'
+      this.blockRecovery()
     }
+  }
+  private blockRecovery() {
+    this.recoveryBlocked = true
+    this.historyError =
+      'Saved API progress is damaged or unavailable. Recovery is paused; preserve the local data and contact support before starting or retrying jobs.'
+    this.historyRequest?.abort()
+    this.requests.forEach((c) => c.abort())
+    this.retries.forEach(clearTimeout)
   }
   private publish(task: Task) {
     this.persist()
     this.notify(task)
   }
   start = () => {
+    if (this.recoveryBlocked) return () => {}
     if (!this.tasks.length) {
       try {
-        const rows: Saved[] = JSON.parse(localStorage.getItem(this.storage) ?? '[]')
+        const rows = savedJobs(JSON.parse(localStorage.getItem(this.storage) ?? '[]'))
         for (const row of rows) {
-          parse('Job', row.job)
-          if (Object.hasOwn(samples, row.sample) && row.remote)
-            this.tasks.push({ ...remoteTask(row.sample, row.request_key), ...row })
+          this.tasks.push({ ...remoteTask(row.sample, row.request_key), ...row })
         }
       } catch {
-        this.historyError = 'Could not restore saved API jobs.'
+        this.blockRecovery()
+        this.notify()
+        return () => {}
       }
     }
     for (const task of this.tasks) this.sync(task)
@@ -95,14 +205,20 @@ export class ApiRunner extends SampleRunner {
       window.removeEventListener('online', this.reconnect)
       this.historyRequest?.abort()
       this.requests.forEach((c) => c.abort())
+      this.emergencyStops.forEach((c) => c.abort())
+      this.emergencyStops.clear()
+      this.emergencyTimers.forEach(clearTimeout)
+      this.emergencyTimers.clear()
       this.retries.forEach(clearTimeout)
     }
   }
   reconnect = () => {
+    if (this.recoveryBlocked) return
     this.refresh()
     for (const t of this.tasks) if (t.remote?.error || t.remote?.pending) this.sync(t)
   }
   private refresh() {
+    if (this.recoveryBlocked) return
     this.historyRequest?.abort()
     const c = (this.historyRequest = new AbortController())
     void this.client
@@ -132,6 +248,7 @@ export class ApiRunner extends SampleRunner {
       })
   }
   override submit(sample: Sample, key: string) {
+    if (this.recoveryBlocked) throw Error('API recovery is paused')
     const existing = this.tasks.find((t) => t.request_key === key)
     if (existing) return existing
     const task = remoteTask(sample, key)
@@ -141,6 +258,7 @@ export class ApiRunner extends SampleRunner {
     return task
   }
   override async deleteJob(t: Task) {
+    if (this.recoveryBlocked) throw Error('API recovery is paused')
     if (t.deleting) throw Error('Already deleting')
     t.deleting = true
     this.notify()
@@ -160,6 +278,7 @@ export class ApiRunner extends SampleRunner {
     this.persist()
   }
   retryGmail(t: Task, authorization: string) {
+    if (this.recoveryBlocked) return
     const r = t.remote
     if (!r || r.pending || r.calendarOnly || !r.controls.includes('retry') || t.job.state !== 'partial')
       return
@@ -167,6 +286,7 @@ export class ApiRunner extends SampleRunner {
     this.send(t, 'retry')
   }
   acceptCalendar(t: Task) {
+    if (this.recoveryBlocked) return
     if (!t.remote || t.job.state !== 'partial' || !t.brief) return
     t.remote.calendarOnly = true
     this.publish(t)
@@ -182,9 +302,61 @@ export class ApiRunner extends SampleRunner {
     this.send(t, 'clarify', id)
   }
   override stop(t: Task) {
+    if (this.recoveryBlocked) {
+      this.emergencyStop(t)
+      return
+    }
     this.send(t, 'stop')
   }
+  emergencyStopPending(t: Task) {
+    return this.emergencyStops.has(t)
+  }
+  private emergencyStop(t: Task) {
+    const r = t.remote
+    if (!r || this.emergencyStops.has(t)) return
+    if (!r.submitted) {
+      r.error = 'Stop not confirmed: the server job ID is unknown. Contact support.'
+      this.notify(t)
+      return
+    }
+    const command: Command = r.pending?.command === 'stop'
+      ? r.pending
+      : { command: 'stop', command_key: crypto.randomUUID(), expected_version: t.job.version }
+    r.pending = command
+    r.error = 'Stop requested; confirmation is unavailable until the server responds.'
+    const c = new AbortController()
+    this.emergencyStops.set(t, c)
+    this.emergencyTimers.set(t, setTimeout(() => {
+      if (this.emergencyStops.get(t) !== c) return
+      this.emergencyStops.delete(t)
+      this.emergencyTimers.delete(t)
+      c.abort()
+      r.error = 'Stop timed out and is not confirmed. Retry stop or contact support.'
+      this.notify(t)
+    }, 10_000))
+    this.notify(t)
+    void this.client.command(t.job.job_id, command, c.signal).then((receipt) => {
+      if (c.signal.aborted) return
+      if (receipt.job_id !== t.job.job_id || receipt.state !== 'stopped' ||
+        receipt.version !== command.expected_version + 1 || receipt.last_sequence < t.job.last_sequence)
+        throw Error('Invalid stop receipt')
+      this.update(t, receipt)
+    }).catch((error: unknown) => {
+      if (c.signal.aborted) return
+      r.error = error instanceof ApiError && error.status === 409
+        ? 'Stop rejected because the job version changed. Stop is not confirmed; contact support.'
+        : 'Stop not confirmed. Retry stop or contact support.'
+    }).finally(() => {
+      if (this.emergencyStops.get(t) === c) {
+        this.emergencyStops.delete(t)
+        clearTimeout(this.emergencyTimers.get(t))
+        this.emergencyTimers.delete(t)
+      }
+      if (!c.signal.aborted) this.notify(t)
+    })
+  }
   send(t: Task, command: Action, meeting_id?: string) {
+    if (this.recoveryBlocked) return
     const r = t.remote!
     if (r.pending || (!r.controls.includes(command) && command !== 'stop')) return
     delete r.conflict
@@ -195,6 +367,10 @@ export class ApiRunner extends SampleRunner {
       ...(meeting_id ? { meeting_id } : {}),
     }
     this.publish(t)
+    if (this.recoveryBlocked && command === 'stop') {
+      this.emergencyStop(t)
+      return
+    }
     this.sync(t)
   }
   private update(t: Task, j: Job) {
@@ -366,6 +542,7 @@ export class ApiRunner extends SampleRunner {
     }
   }
   sync(t: Task) {
+    if (this.recoveryBlocked) return
     clearTimeout(this.retries.get(t))
     this.requests.get(t)?.abort()
     const c = new AbortController()
