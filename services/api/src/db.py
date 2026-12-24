@@ -1,0 +1,132 @@
+"""File-backed SQLite in WAL mode. Keep dialect-specific locking here."""
+
+import os
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from uuid import uuid4
+
+from sqlalchemy import JSON, ForeignKey, UniqueConstraint, create_engine, event, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+
+from .contracts import validate
+
+
+def uid() -> str:
+    return uuid4().hex
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Writer(Base):
+    """Serialize short ledger writes on databases with row locking."""
+
+    __tablename__ = "writer"
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+
+class Job(Base):
+    __tablename__ = "jobs"
+    __table_args__ = (UniqueConstraint("user_id", "workspace_id", "request_key"),)
+    id: Mapped[str] = mapped_column(primary_key=True)
+    user_id: Mapped[str] = mapped_column(index=True)
+    workspace_id: Mapped[str]
+    request_key: Mapped[str]
+    fingerprint: Mapped[str]
+    scenario: Mapped[str]
+    meeting_id: Mapped[str | None]
+    version: Mapped[int] = mapped_column(default=1)
+    state: Mapped[str] = mapped_column(default="queued", index=True)
+    last_sequence: Mapped[int] = mapped_column(default=0)
+    created: Mapped[float] = mapped_column(default=time.time)
+    matched_at: Mapped[str | None]
+
+    def receipt(self):
+        return validate(
+            "Job",
+            {
+                "job_id": self.id,
+                "version": self.version,
+                "state": self.state,
+                "last_sequence": self.last_sequence,
+            },
+        )
+
+
+class Dispatch(Base):
+    """At most one pending checkpoint per job, including suspended jobs."""
+
+    __tablename__ = "dispatches"
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id"), primary_key=True)
+    revision: Mapped[int]
+    step: Mapped[str]
+    attempts: Mapped[int] = mapped_column(default=0)
+    due: Mapped[float] = mapped_column(index=True)
+
+
+class Event(Base):
+    __tablename__ = "events"
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id"), primary_key=True)
+    sequence: Mapped[int] = mapped_column(primary_key=True)
+    payload: Mapped[dict] = mapped_column(JSON)
+
+
+class Artifact(Base):
+    __tablename__ = "artifacts"
+    __table_args__ = (UniqueConstraint("job_id", "revision", "kind"),)
+    id: Mapped[str] = mapped_column(primary_key=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id"))
+    revision: Mapped[int]
+    kind: Mapped[str]
+    payload: Mapped[dict] = mapped_column(JSON)
+    provider_message_id: Mapped[str | None]
+    expires: Mapped[float]
+
+
+class Applied(Base):
+    __tablename__ = "applied_commands"
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id"), primary_key=True)
+    command_key: Mapped[str] = mapped_column(primary_key=True)
+    fingerprint: Mapped[str]
+    receipt: Mapped[dict] = mapped_column(JSON)
+
+
+class Database:
+    def __init__(self, url: str | None = None):
+        default = "sqlite:///" + str(Path(__file__).resolve().parents[1] / "pebble.sqlite3")
+        self.engine = create_engine(
+            url or os.getenv("PEBBLE_DATABASE_URL", default), hide_parameters=True
+        )
+        self.sqlite = self.engine.dialect.name == "sqlite"
+        if self.sqlite:
+
+            @event.listens_for(self.engine, "connect")
+            def configure(conn, _):
+                conn.isolation_level = None
+                conn.execute("PRAGMA busy_timeout=5000")
+                conn.execute("PRAGMA foreign_keys=ON")
+                conn.execute("PRAGMA journal_mode=WAL")
+
+            @event.listens_for(self.engine, "begin")
+            def begin(conn):
+                write = conn.get_execution_options().get("ledger_write")
+                conn.exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
+
+        with self.write(bootstrap=True) as session:
+            Base.metadata.create_all(session.connection())
+            if not self.sqlite and not session.get(Writer, 1):
+                session.add(Writer(id=1))
+
+    @contextmanager
+    def write(self, *, bootstrap=False):
+        # No network, sleep or streaming while holding this transaction.
+        with Session(self.engine, expire_on_commit=False) as session, session.begin():
+            session.connection(execution_options={"ledger_write": True})
+            if not self.sqlite and not bootstrap:
+                session.execute(select(Writer).where(Writer.id == 1).with_for_update()).scalar_one()
+            yield session
+
+    def read(self):
+        return Session(self.engine)
