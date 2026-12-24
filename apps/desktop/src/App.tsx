@@ -43,8 +43,18 @@ const icons = {
 }
 const scenarios = Object.keys(titles) as Sample[]
 const builtin = new SampleRunner()
+function unverifiedCompletion(t: Task) {
+  return (
+    t.remote && t.job.state === 'completed' &&
+    (t.brief?.revision !== t.job.version || t.marks.t_verified_completion === undefined)
+  )
+}
+function displayState(t: Task) {
+  return unverifiedCompletion(t) ? (t.remote?.error ? 'failed' : 'running') : t.job.state
+}
 function group(t: Task): Tab {
   if (t.remote?.calendarOnly) return 'History'
+  if (unverifiedCompletion(t)) return t.remote?.error ? 'Needs attention' : 'Active'
   if (['partial', 'failed', 'needs_input'].includes(t.job.state)) return 'Needs attention'
   return ['completed', 'stopped'].includes(t.job.state) ? 'History' : 'Active'
 }
@@ -52,9 +62,11 @@ function status(t: Task) {
   if (t.remote?.pending?.command === 'stop' || t.remote?.conflict === 'stop')
     return 'Stop pending confirmation'
   if (t.remote?.calendarOnly) return 'partial · calendar only'
+  if (unverifiedCompletion(t)) return t.remote?.error ? 'Result unavailable' : 'Verifying result'
   return t.job.state.replace('_', ' ')
 }
 function last(t: Task) {
+  if (unverifiedCompletion(t)) return status(t)
   const key = t.events.at(-1)?.display_key
   return key ? (steps[key] ?? key) : t.remote ? status(t) : 'Starting local sample'
 }
@@ -63,11 +75,13 @@ function Launcher({
   recent,
   view,
   dismiss,
+  blocked,
 }: {
   run: (sample: Sample) => void
   recent: Task[]
   view: (t: Task) => void
   dismiss: () => void
+  blocked: boolean
 }) {
   const [query, change] = useState('')
   function submit() {
@@ -94,6 +108,7 @@ function Launcher({
           aria-label="Sample request"
           autoFocus
           rows={3}
+          disabled={blocked}
           value={query}
           onChange={(e) => change(e.target.value)}
           placeholder={samples.standard.request}
@@ -108,7 +123,7 @@ function Launcher({
           <small>
             Enter to run <CornerDownLeft /> · Shift + Enter for a new line
           </small>
-          <button className="primary icon" aria-label="Run request" onClick={submit}>
+          <button className="primary icon" aria-label="Run request" onClick={submit} disabled={blocked}>
             <ArrowUp />
           </button>
         </div>
@@ -118,7 +133,7 @@ function Launcher({
         {scenarios.map((key) => {
           const Icon = icons[key]
           return (
-            <button onClick={() => run(key)} key={key}>
+            <button onClick={() => run(key)} key={key} disabled={blocked}>
               <Icon />
               {titles[key]}
             </button>
@@ -170,7 +185,8 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
   const attention = all.filter((t) => group(t) === 'Needs attention')
   function currentPose(): Pose {
     if (attention.some((t) => t.job.state === 'needs_input')) return 'question'
-    if (attention.some((t) => t.job.state === 'failed')) return 'error'
+    if (attention.some((t) => t.job.state === 'failed' || (unverifiedCompletion(t) && t.remote?.error)))
+      return 'error'
     if (active.some((t) => t.job.state === 'running')) return 'working'
     if (active.some((t) => t.job.state === 'sending')) return 'attentive'
     if (active.length || attention.length) return 'waiting'
@@ -210,6 +226,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
   // Keep the same key for repeated activation until the submitting surface unmounts.
   const pendingKey = useRef<string | null>(null)
   function start(sample: Sample) {
+    if (remote?.recoveryBlocked) return
     pendingKey.current ??= crypto.randomUUID()
     const task = runner.submit(sample, pendingKey.current)
     patch({ ready: true, name: prefs.name.trim() || pet.name })
@@ -252,7 +269,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
     })
     return () => cancelAnimationFrame(frame)
   }, [page, selected])
-  const done = all.filter((t) => t.job.state === 'completed').length
+  const done = all.filter((t) => t.job.state === 'completed' && !unverifiedCompletion(t)).length
   useEffect(() => {
     if (!done) return
     cheer(true)
@@ -356,7 +373,8 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
         <main ref={heading} tabIndex={-1}>
           {remote?.historyError && (
             <p className="network-status" role="alert">
-              {remote.historyError} <button onClick={remote.reconnect}>Reconnect API</button>
+              {remote.historyError}{' '}
+              {!remote.recoveryBlocked && <button onClick={remote.reconnect}>Reconnect API</button>}
             </p>
           )}
           {remote &&
@@ -380,7 +398,11 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
               {gallery}
               {patchToggle('Plain icon', 'plain')}
               <div className="actions">
-                <button className="primary try" onClick={() => start('standard')}>
+                <button
+                  className="primary try"
+                  onClick={() => start('standard')}
+                  disabled={remote?.recoveryBlocked}
+                >
                   Try sample <ArrowRight />
                 </button>
                 <button
@@ -405,7 +427,15 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
               </div>
             </>
           )}
-          {page === 'launcher' && <Launcher run={start} recent={all} view={view} dismiss={dismiss} />}
+          {page === 'launcher' && (
+            <Launcher
+              run={start}
+              recent={all}
+              view={view}
+              dismiss={dismiss}
+              blocked={!!remote?.recoveryBlocked}
+            />
+          )}
           {page === 'settings' && (
             <>
               <div className="row">
@@ -502,7 +532,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                     <button className="task" disabled={task.deleting} onClick={() => view(task)}>
                       <b>
                         {task.meeting?.title ?? titles[task.sample]}{' '}
-                        <span className="pill" data-state={task.job.state}>
+                        <span className="pill" data-state={displayState(task)}>
                           {status(task)}
                         </span>
                       </b>
@@ -549,7 +579,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                   <ChevronLeft />
                   Activity
                 </button>
-                <span className="pill" data-state={selected.job.state}>
+                <span className="pill" data-state={displayState(selected)}>
                   {status(selected)}
                 </span>
               </div>

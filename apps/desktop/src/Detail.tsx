@@ -226,6 +226,9 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
   const { job, meeting, events, inputs } = task
   const state = job.state
   const position = runner.position(task)
+  const blocked = runner instanceof ApiRunner && runner.recoveryBlocked && !!task.remote
+  const emergencyStop = blocked && runner instanceof ApiRunner && task.remote?.submitted &&
+    !['completed', 'failed', 'partial', 'stopped'].includes(state)
   return (
     <>
       {runner instanceof ApiRunner && task.remote && (
@@ -240,8 +243,17 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
               another action.
             </p>
           )}
-          {task.remote.error && <button onClick={() => runner.sync(task)}>Retry connection</button>}
-          {!task.remote.pending && (
+          {task.remote.error && !blocked && <button onClick={() => runner.sync(task)}>Retry connection</button>}
+          {blocked && !task.remote.submitted && (
+            <p role="alert">
+              The server job is not confirmed. It may still be running. Contact support to locate and stop it.
+            </p>
+          )}
+          {blocked && task.remote.pending?.command === 'stop' && task.remote.error &&
+            !runner.emergencyStopPending(task) && (
+            <p role="alert">Stop is not confirmed. Try again while this window remains open.</p>
+          )}
+          {!blocked && !task.remote.pending && (
             <div className="buttons">
               {task.remote.controls.includes('retry') &&
                 !(state === 'partial' && task.sample === 'revoked-gmail') && (
@@ -257,7 +269,7 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
                   ))}
             </div>
           )}
-          {task.remote.pending && task.remote.pending.command !== 'stop' && (
+          {!blocked && task.remote.pending && task.remote.pending.command !== 'stop' && (
             <p role="status">Awaiting {task.remote.pending.command} confirmation</p>
           )}
         </>
@@ -285,6 +297,7 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
               <button
                 className="choice"
                 key={m.event_id}
+                disabled={blocked}
                 onClick={() => runner.choose(task, m.event_id)}
               >
                 <b>{m.title}</b>
@@ -317,25 +330,31 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
         <p>Could not verify or save the sample. Check local storage and try again.</p>
       )}
       <div className="buttons">
-        {!task.remote?.pending && state === 'running' && (
+        {!blocked && !task.remote?.pending && state === 'running' && (
           <button onClick={() => runner.pause(task)}>
             <Pause />
             Pause
           </button>
         )}
-        {!task.remote?.pending && state === 'paused' && (
+        {!blocked && !task.remote?.pending && state === 'paused' && (
           <button onClick={() => runner.resume(task)}>
             <Play />
             Resume
           </button>
         )}
-        {!task.remote?.pending &&
+        {!blocked && !task.remote?.pending &&
           ['queued', 'sending', 'needs_input', 'running', 'paused'].includes(state) && (
             <button onClick={() => runner.stop(task)}>
               <Square />
               Stop
             </button>
           )}
+        {emergencyStop && runner instanceof ApiRunner && (
+          <button onClick={() => runner.stop(task)} disabled={runner.emergencyStopPending(task)}>
+            <Square />
+            {task.remote?.pending?.command === 'stop' ? 'Retry Stop' : 'Attempt Stop'}
+          </button>
+        )}
       </div>
       <section className="timeline">
         <h3>Progress timeline</h3>
@@ -348,7 +367,9 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
           {events.map((event) => (
             <li key={event.sequence}>
               <Check />
-              {steps[event.display_key] ?? event.display_key}
+              {task.remote && event.type === 'completed'
+                ? 'Server reported completion'
+                : (steps[event.display_key] ?? event.display_key)}
               <time dateTime={event.timestamp_utc}>
                 {new Date(event.timestamp_utc).toLocaleTimeString()}
               </time>
