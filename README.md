@@ -2,6 +2,8 @@
 
 [docs/PRD.md](docs/PRD.md) is the product source of truth. Stage A, days 4–7 adds an offline React app and a Tauri 2 shell for Apple silicon. No backend, external accounts or model calls are used.
 
+[Team checklist for Days 8–30](TEAM_CHECKLIST.md) covers ownership, Stage A closeout and private beta release gates.
+
 ## Local checks
 
 Use Node.js 24 and npm 11. Run `npm ci`, then `npm run typecheck`, `npm run build` and `npm test` from the root. Tests exercise every JSON scenario in [fixtures/northwind](fixtures/northwind). All names, timestamps and sample links are synthetic. The tests require no network, credentials, Rust build or Python service.
