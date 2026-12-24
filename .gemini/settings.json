@@ -1,0 +1,30 @@
+{
+  "hooks": {
+    "BeforeTool": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "name": "block-secrets",
+            "type": "command",
+            "command": "$GEMINI_PROJECT_DIR/hooks/block-secrets.sh",
+            "description": "Deny reading secrets and force-pushes"
+          }
+        ]
+      }
+    ],
+    "AfterAgent": [
+      {
+        "hooks": [
+          {
+            "name": "remind-history",
+            "type": "command",
+            "command": "$GEMINI_PROJECT_DIR/hooks/remind-history.sh",
+            "description": "Warn if no history log was written today"
+          }
+        ]
+      }
+    ]
+  },
+  "mcpServers": {}
+}
