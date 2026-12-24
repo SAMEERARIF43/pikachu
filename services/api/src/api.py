@@ -1,0 +1,226 @@
+"""FastAPI factory for loopback synthetic sessions. No worker in the API process."""
+
+import asyncio
+import json
+import os
+import re
+import time
+from typing import Annotated
+
+from fastapi import FastAPI, Header, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
+
+from .contracts import InvalidOutput, validate
+from .db import Database, Event, Job, uid
+from .ledger import apply, get_artifact, owned, snapshot, submit
+from .protocol import Command, Owner, Problem, Submit
+
+LOCAL_ORIGINS = [
+    "http://127.0.0.1:1420",
+    "http://localhost:1420",
+    "tauri://localhost",
+    "http://tauri.localhost",
+]
+OUTAGE = Problem(503, "Service temporarily unavailable.", "Reconnect and retry with the same key.")
+
+
+def cursor_error():
+    return Problem(
+        409, "Event cursor unavailable.", "Reload the job snapshot and resume from last_sequence."
+    )
+
+
+def load_sessions():
+    try:
+        entries = json.loads(os.environ["PEBBLE_SESSIONS"])
+        if (
+            not isinstance(entries, dict)
+            or not entries
+            or not all(
+                len(k) >= 32
+                and isinstance(v, list)
+                and len(v) == 2
+                and all(isinstance(x, str) and x.strip() for x in v)
+                for k, v in entries.items()
+            )
+        ):
+            raise ValueError
+        return entries
+    except (KeyError, ValueError):
+        raise RuntimeError("Configure local PEBBLE_SESSIONS before starting the API.") from None
+
+
+def batch(db: Database, owner: Owner, job_id: str, cursor: int):
+    with db.read() as session:
+        job = owned(session, owner, job_id)
+        if cursor > job.last_sequence:
+            raise cursor_error()
+        stmt = (
+            select(Event.payload)
+            .where(
+                Event.job_id == job_id, Event.sequence > cursor, Event.sequence <= job.last_sequence
+            )
+            .order_by(Event.sequence)
+            .limit(100)
+        )
+        rows = session.scalars(stmt).all()
+        if len(rows) != min(100, job.last_sequence - cursor):
+            raise cursor_error()
+        for i, row in enumerate(rows, cursor + 1):
+            validate("JobEvent", row)
+            if row["sequence"] != i or row["job_id"] != job_id:
+                raise cursor_error()
+        end = job.state not in ("running", "queued", "pausing", "stopping")
+        return rows, end and cursor + len(rows) == job.last_sequence
+
+
+async def stream(db, owner, job_id, cursor, initial):
+    rows, done = initial
+    heartbeat = time.monotonic()
+    while True:
+        for row in rows:
+            cursor = row["sequence"]
+            yield f"id: {cursor}\ndata: {json.dumps(row, separators=(',', ':'))}\n\n"
+        if done:
+            return
+        if not rows:
+            await asyncio.sleep(0.1)
+            if time.monotonic() - heartbeat > 15:
+                yield ": keepalive\n\n"
+                heartbeat = time.monotonic()
+        try:
+            rows, done = await run_in_threadpool(batch, db, owner, job_id, cursor)
+        except (SQLAlchemyError, Problem, InvalidOutput):
+            # HTTP headers are committed. Close and let the client replay from its cursor.
+            return
+
+
+def create_app(
+    database_url: str | None = None,
+    *,
+    sessions: dict[str, tuple[str, str]] | None = None,
+    active_limit: int = 20,
+):
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    db = Database(database_url)
+    app.state.db = db
+    accounts = {
+        token: Owner(*pair)
+        for token, pair in (load_sessions() if sessions is None else sessions).items()
+    }
+
+    def error(request: Request, problem: Problem):
+        headers = {"WWW-Authenticate": "Bearer"} if problem.status == 401 else {}
+        if problem.status in (429, 503):
+            headers["Retry-After"] = "2"
+        return JSONResponse(
+            {
+                "message": problem.message,
+                "recovery": problem.recovery,
+                "request_id": request.state.request_id,
+            },
+            status_code=problem.status,
+            headers=headers,
+        )
+
+    @app.middleware("http")
+    async def authenticate(request: Request, call_next):
+        request.state.request_id = uid()
+        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        owner = accounts.get(token) if scheme.lower() == "bearer" and token else None
+        if not owner:
+            response = error(
+                request, Problem(401, "Session required.", "Provide a valid bearer token.")
+            )
+        else:
+            request.state.owner = owner
+            response = await call_next(request)
+        response.headers["X-Request-ID"] = request.state.request_id
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=LOCAL_ORIGINS,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Authorization", "Content-Type", "Last-Event-ID"],
+        expose_headers=["X-Request-ID", "Retry-After"],
+    )
+    app.add_exception_handler(Problem, error)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request, _exc):
+        return error(request, Problem(422, "Invalid request.", "Check fields and retry."))
+
+    @app.exception_handler(HTTPException)
+    async def http_error(request, exc):
+        return error(
+            request, Problem(exc.status_code, "Request unavailable.", "Check the route and method.")
+        )
+
+    @app.exception_handler(SQLAlchemyError)
+    @app.exception_handler(InvalidOutput)
+    async def outage(request, _exc):
+        return error(request, OUTAGE)
+
+    @app.post("/v1/jobs", status_code=202)
+    def create(request: Request, body: Submit):
+        with db.write() as session:
+            return submit(session, request.state.owner, body, active_limit)
+
+    @app.get("/v1/jobs")
+    def history(
+        request: Request,
+        limit: Annotated[int, Query(ge=1, le=100)] = 25,
+        offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
+    ):
+        owner = request.state.owner
+        with db.read() as session:
+            query = (
+                select(Job)
+                .filter_by(user_id=owner.user_id, workspace_id=owner.workspace_id)
+                .order_by(Job.created.desc(), Job.id.desc())
+                .offset(offset)
+                .limit(limit + 1)
+            )
+            page = session.scalars(query).all()
+            return {
+                "items": [snapshot(session, j) for j in page[:limit]],
+                "next_offset": offset + limit if len(page) > limit else None,
+            }
+
+    @app.get("/v1/jobs/{job_id}")
+    def detail(request: Request, job_id: str):
+        with db.read() as session:
+            return snapshot(session, owned(session, request.state.owner, job_id))
+
+    @app.post("/v1/jobs/{job_id}/commands")
+    def command(request: Request, job_id: str, body: Command):
+        with db.write() as session:
+            return apply(session, owned(session, request.state.owner, job_id), body, active_limit)
+
+    @app.get("/v1/jobs/{job_id}/events")
+    def events(request: Request, job_id: str, last_event_id: Annotated[str, Header()] = "0"):
+        if not re.fullmatch(r"[0-9]{1,16}", last_event_id):
+            raise Problem(422, "Invalid event cursor.", "Use a non-negative sequence number.")
+        cursor = int(last_event_id)
+        owner = request.state.owner
+        initial = batch(db, owner, job_id, cursor)
+        return StreamingResponse(
+            stream(db, owner, job_id, cursor, initial),
+            media_type="text/event-stream",
+            headers={"X-Accel-Buffering": "no"},
+        )
+
+    @app.get("/v1/artifacts/{artifact_id}")
+    def artifact(request: Request, artifact_id: str):
+        with db.read() as session:
+            return get_artifact(session, request.state.owner, artifact_id)
+
+    return app

@@ -1,0 +1,211 @@
+"""Job mutations, command deduplication and the ordered event log."""
+
+import hashlib
+import time
+from datetime import UTC, datetime
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from .contracts import InvalidOutput, validate
+from .db import Applied, Artifact, Dispatch, Event, Job, uid
+from .northwind import candidates
+from .protocol import Command, Input, Owner, Problem, Submit, conflict, unavailable
+from .verification import current, utc, verified_rows
+
+CONTROLS = {
+    "queued": ["change", "stop"],
+    "running": ["pause", "change", "stop"],
+    "needs_input": ["clarify", "change", "stop"],
+    "paused": ["resume", "change", "stop"],
+    "partial": ["retry", "change"],
+    "failed": ["retry", "change"],
+}
+ACTIVE = ("queued", "running", "paused", "needs_input", "pausing", "stopping")
+
+
+def fingerprint(body: Input):
+    # Only retain a digest of optional text, never the raw request.
+    return hashlib.sha256(body.model_dump_json().encode()).hexdigest()
+
+
+def owned(session: Session, owner: Owner, job_id: str) -> Job:
+    job = session.get(Job, job_id)
+    if not job:
+        raise unavailable()
+    if (job.user_id, job.workspace_id) != (owner.user_id, owner.workspace_id):
+        raise Problem(403, "Access denied.", "Use the owning session.")
+    return job
+
+
+def snapshot(session: Session, job: Job):
+    refs = [
+        {
+            "artifact_id": row.id,
+            "kind": row.kind,
+            "revision": row.revision,
+            "expires_at_utc": datetime.fromtimestamp(row.expires, UTC)
+            .isoformat()
+            .replace("+00:00", "Z"),
+        }
+        for row in session.scalars(
+            current(job).where(Artifact.expires > time.time()).order_by(Artifact.kind)
+        )
+    ]
+    choices = candidates(job) if job.state == "needs_input" else []
+    return {
+        **job.receipt(),
+        "scenario": job.scenario,
+        "allowed_controls": CONTROLS.get(job.state, []),
+        "meeting_id": job.meeting_id,
+        "choices": choices,
+        "artifacts": refs,
+    }
+
+
+def get_artifact(session: Session, owner: Owner, artifact_id: str):
+    item = session.get(Artifact, artifact_id)
+    if item is None:
+        raise unavailable()
+    job = owned(session, owner, item.job_id)
+    if job.version != item.revision or job.state not in ("completed", "partial"):
+        raise unavailable()
+    try:
+        verified_rows(session, job)
+    except InvalidOutput:
+        raise unavailable() from None
+    return item.payload
+
+
+def emit(
+    session: Session, job: Job, kind: str, step: str, key: str, artifact_id: str | None = None
+):
+    job.last_sequence += 1
+    payload = {
+        "job_id": job.id,
+        "revision": job.version,
+        "sequence": job.last_sequence,
+        "timestamp_utc": utc(),
+        "type": kind,
+        "step": step,
+        "display_key": key,
+    }
+    if artifact_id:
+        payload["artifact_id"] = artifact_id
+    job.receipt()
+    validate("JobEvent", payload)
+    session.add(Event(job_id=job.id, sequence=job.last_sequence, payload=payload))
+    return payload
+
+
+def check_capacity(session: Session, user_id: str, limit: int):
+    count = session.scalar(
+        select(func.count()).select_from(Job).where(Job.user_id == user_id, Job.state.in_(ACTIVE))
+    )
+    if count >= limit:
+        raise Problem(429, "Active job limit reached.", "Finish or stop a job before retrying.")
+
+
+def submit(session: Session, owner: Owner, body: Submit, limit: int):
+    digest = fingerprint(body)
+    job = session.scalar(
+        select(Job).filter_by(
+            user_id=owner.user_id, workspace_id=owner.workspace_id, request_key=body.request_key
+        )
+    )
+    if job:
+        if job.fingerprint != digest:
+            raise conflict()
+        return job.receipt()
+    check_capacity(session, owner.user_id, limit)
+    job = Job(
+        id=uid(),
+        user_id=owner.user_id,
+        workspace_id=owner.workspace_id,
+        request_key=body.request_key,
+        fingerprint=digest,
+        scenario=body.scenario,
+    )
+    session.add(job)
+    session.flush()
+    session.add(Dispatch(job_id=job.id, revision=job.version, step="search", due=time.time()))
+    emit(session, job, "queued", "request", "job.queued")
+    return job.receipt()
+
+
+def redirect(session: Session, job: Job, target: str):
+    job.version += 1
+    job.meeting_id = target
+    job.matched_at = None
+    job.state = "queued"
+    session.merge(
+        Dispatch(job_id=job.id, revision=job.version, step="match", attempts=0, due=time.time())
+    )
+    emit(session, job, "queued", "request", "job.redirected")
+
+
+def apply(session: Session, job: Job, body: Command, limit: int):
+    previous = session.get(Applied, (job.id, body.command_key))
+    digest = fingerprint(body)
+    if previous:
+        if previous.fingerprint != digest:
+            raise conflict()
+        return validate("Job", previous.receipt)
+    action = body.command
+    if body.expected_version != job.version or action not in CONTROLS.get(job.state, []):
+        raise conflict()
+    if job.state not in ACTIVE:
+        check_capacity(session, job.user_id, limit)
+
+    pending = session.get(Dispatch, job.id)
+    if action == "change":
+        if body.meeting_id not in ("northwind", "alpine"):
+            raise Problem(422, "Unknown redirect target.", "Select northwind or alpine.")
+        redirect(session, job, body.meeting_id)
+    elif action == "stop":
+        job.version += 1
+        job.state = "stopping"
+        emit(session, job, "stopping", "control", "job.stopping")
+        if pending:
+            session.delete(pending)
+        job.state = "stopped"
+        emit(session, job, "stopped", "control", "job.stopped")
+    elif action == "retry":
+        job.version += 1
+        job.state = "queued"
+        job.matched_at = None
+        session.add(
+            Dispatch(
+                job_id=job.id,
+                revision=job.version,
+                step="match" if job.meeting_id else "search",
+                due=time.time(),
+            )
+        )
+        emit(session, job, "queued", "request", "job.retry")
+    else:
+        if not pending:
+            raise conflict()
+        job.version += 1
+        pending.revision = job.version
+        pending.due = time.time()
+        if action == "pause":
+            job.state = "pausing"
+            emit(session, job, "pausing", "control", "job.pausing")
+            job.state = "paused"
+            emit(session, job, "paused", "control", "job.paused")
+        elif action == "resume":
+            job.state = "queued"
+            emit(session, job, "queued", "control", "job.resumed")
+        else:
+            if body.meeting_id not in candidates(job):
+                raise Problem(422, "Invalid meeting choice.", "Choose one of the listed meetings.")
+            job.meeting_id = body.meeting_id
+            job.state = "queued"
+            pending.step = "match"
+            emit(session, job, "queued", "request", "job.clarified")
+    receipt = job.receipt()
+    session.add(
+        Applied(job_id=job.id, command_key=body.command_key, fingerprint=digest, receipt=receipt)
+    )
+    return receipt
