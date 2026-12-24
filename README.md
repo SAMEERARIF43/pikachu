@@ -59,7 +59,3 @@ Rules ask, hooks check, and the sandbox protects. Put context in `AGENTS.md`,
 roles in `.agents/agents/`, know-how in `.agents/skills/`, guardrails in `hooks/`
 and memory in `history/`, all versioned in Git.
 
-## Author
-
-Syed Asad Raza, Google Developer Expert (AI & Cloud), Senior DevOps Engineer at TKXEL,
-Organizer GDG Cloud Lahore. [LinkedIn](https://www.linkedin.com/in/syedasadrazadevops/)
