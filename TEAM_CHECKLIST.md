@@ -4,6 +4,13 @@ Use this checklist to close Stage A and decide whether to invite the Stage B pri
 
 Check a task when its owner can link to the implementation or a redacted test result. For each joint gate, record the build, environment, observed outcome and both owners’ sign-off in the sprint PR. Keep any failed or untested item open.
 
+## Desktop follow-up · Developer B request
+
+The Developer B desktop follow-up is tracked separately from the original track
+labels below. See [the run record](history/2026-12-25_developer-b-desktop.md)
+for the candidate build, test evidence and unresolved backend and macOS work.
+No joint gate below is signed off by the desktop-only changes.
+
 ## Ownership and anti-conflict rules
 
 | Owner | Files | Responsibilities | Branch pattern |

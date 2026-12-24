@@ -2,6 +2,11 @@
 
 Record commit, Mac model, memory, macOS version, display sizes, scaling and Rust/Node versions. Use disposable local synthetic sessions. Never record authorization headers, local storage dumps or tokens.
 
+These checks require an Apple silicon Mac and are pending until results are
+recorded for the candidate build. Browser and Linux checks cannot establish
+native focus, tray, VoiceOver, signing or installation behavior. The synthetic
+API exercises fictional data; its results do not verify live Google access.
+
 ## Build and launch
 
 From the repository root with Xcode command line tools, rustup and Node 24 installed, run the following.
@@ -44,3 +49,17 @@ ps -p "$PIDS" -o pid,time,rss,comm
 ```
 
 Sum the CPU time deltas in seconds and divide by six for percent of one core. Pass only below 6.00 CPU seconds total (under 1%). Restart the measurement if a PID changes. Repeat for hidden and plain modes and both runners. Record actual results and attach redacted evidence before sign-off.
+
+## Distribution readiness
+
+- The checked-in Tauri configuration targets an `.app` and macOS 13 or later;
+  it does not establish that a DMG has been produced, signed or notarized.
+- Before release, the release owner must confirm Apple Developer Program access,
+  a Developer ID Application certificate and notarization capability. Do not
+  place signing material in the repository or record it in test output.
+- On the candidate Apple silicon build, create the approved DMG, sign and
+  notarize it, staple the ticket and verify Gatekeeper and installation on a
+  clean supported Mac. Record the build, OS and redacted outcomes. This remains
+  pending until the actual release process is separately authorized and run.
+- Transparent windows use Tauri's macOS private API feature. The team checklist
+  plans direct distribution and excludes the Mac App Store for this beta.
