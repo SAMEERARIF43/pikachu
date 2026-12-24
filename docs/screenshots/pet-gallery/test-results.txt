@@ -1,0 +1,89 @@
+
+> typecheck
+> tsc --noEmit && npm run typecheck -w @pikachu/desktop
+
+
+> typecheck
+> tsc -p tsconfig.json
+
+
+> build
+> npm run build -w @pikachu/desktop
+
+
+> build
+> vite build
+
+vite v7.3.8 building client environment for production...
+transforming...
+✓ 2616 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                         0.43 kB │ gzip:   0.28 kB
+dist/assets/dm-sans-latin-wght-normal-Xz1IZZA0.woff2   36.93 kB
+dist/assets/nunito-latin-wght-normal-BzFMHfZw.woff2    39.13 kB
+dist/assets/index-CU6Ms7Xk.css                         12.93 kB │ gzip:   4.28 kB
+dist/assets/index-DvUMfbLx.js                         492.47 kB │ gzip: 150.19 kB
+✓ built in 7.67s
+
+> test
+> node --test packages/contracts/src/*.test.ts && npm test -w @pikachu/desktop
+
+✔ Northwind contains the four required scenarios (5.073131ms)
+✔ ambiguous-meeting.json validates, replays in order and cites only the selected client's inputs (784.629107ms)
+✔ changed-intent.json validates, replays in order and cites only the selected client's inputs (102.459329ms)
+✔ revoked-gmail.json validates, replays in order and cites only the selected client's inputs (4.841501ms)
+✔ standard.json validates, replays in order and cites only the selected client's inputs (5.564615ms)
+✔ 09:00 Pacific skips the 09:15 stand-up and reconciles Friday to Monday (63.989794ms)
+✔ simultaneous external meetings require a choice before any Gmail step (1.04348ms)
+✔ revoked permission preserves calendar only and discloses the gap (1.436029ms)
+✔ Friday redirect drops Northwind artifacts, late results and old drafts (6.661965ms)
+✔ unsupported and self-declared source IDs fail even when structurally valid (1.720519ms)
+✔ duplicate, skipped and cross-job events cannot advance the cursor (2.057986ms)
+✔ a stopped job rejects late events, briefs and redirects even with matching revision (1.111948ms)
+✔ published JSON Schema matches the TypeScript definitions (15.080857ms)
+✔ jobs use the canonical states and positive safe integer versions (2.887918ms)
+✔ events require the full UTC envelope except for the optional artifact (19.182115ms)
+✔ a private draft cannot carry a provider message_id, even null (60.020662ms)
+✔ client timing rejects negative durations, regressions and repeated milestones (22.0749ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2809.014609
+
+> test
+> vitest run
+
+
+ RUN  v4.1.12 /workspace/pikachu/apps/desktop
+
+
+ Test Files  4 passed (4)
+      Tests  31 passed (31)
+   Start at  19:28:23
+   Duration  51.38s (transform 2.71s, setup 1.88s, import 10.32s, tests 29.01s, environment 7.88s)
+
+Settings JSON PASS
+ShellCheck PASS
+block-secrets allow/deny PASS
+Skills metadata PASS
+History hook PASS
+Git whitespace PASS
+found 0 vulnerabilities
+
+Production Chromium on Linux
+Key submit to DOM feedback (ms) 33.19999999925494 next frame callback (ms) 35.69999999925494
+T10 keyboard-only run, inspect, plain icon and private badge: PASS
+Changed intent PASS
+Ambiguous meeting PASS
+Revoked Gmail PASS
+No network after load, no external requests or script errors: PASS
+Pet svg decode and motion PASS
+Pet webp decode and motion PASS
+Pet png decode and motion PASS
+Reduced motion, persistence, reset, delete, unsafe SVG rejection PASS
+Welcome 920x676, 390px layout checks, OS reduced motion and floating renderer PASS
