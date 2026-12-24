@@ -90,13 +90,19 @@ export class Client {
   constructor(connection: Connection) {
     this.connection = connection
   }
-  private async request(path: string, signal: AbortSignal, body?: object, cursor?: number) {
+  protected async request(
+    path: string,
+    signal: AbortSignal | undefined,
+    body?: object,
+    cursor?: number,
+    method = body ? 'POST' : 'GET',
+  ) {
     const r = await fetch(origin(this.connection.base) + '/v1/' + path, {
-      signal,
+      signal: signal ?? null,
       redirect: 'error',
       cache: 'no-store',
       credentials: 'omit',
-      method: body ? 'POST' : 'GET',
+      method,
       headers: {
         Authorization: 'Bearer ' + this.connection.token,
         ...(body ? { 'Content-Type': 'application/json' } : {}),
@@ -108,7 +114,12 @@ export class Client {
     })
     if (!r.ok) {
       const error = await r.json().catch(() => null)
-      throw new ApiError(r.status, typeof error?.request_id === 'string' ? error.request_id : '')
+      throw new ApiError(
+        r.status,
+        typeof error?.request_id === 'string' && /^[a-f0-9]{32}$/.test(error.request_id)
+          ? error.request_id
+          : '',
+      )
     }
     return r
   }

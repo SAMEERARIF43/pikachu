@@ -118,3 +118,13 @@ export function FloatingPet() {
     </button>
   )
 }
+
+// The native bridge fails closed until Keychain support ships. Never fall back
+// to web storage or send a credential to the floating window.
+export function storeCredential(base: string, token: string) {
+  return invoke<void>('store_credential', { base, token })
+}
+
+export function openConsent(url: string) {
+  return invoke<void>('open_google_consent', { url })
+}

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import type { MeetingBrief, PrivateDraft } from '@pikachu/contracts'
 import { steps, type Meeting } from './samples'
+import { Consent } from './Consent'
 import { ApiRunner } from './apiRunner'
 import { type SampleRunner, type Task } from './runner'
 
@@ -96,6 +97,7 @@ function Draft({ task, initial, runner }: { task: Task; initial: PrivateDraft; r
         <LockKeyhole />
         Private draft — Nothing sent
       </h3>
+      <small>Edits are session-local. They are not saved to the server.</small>
       <p>To {draft.recipient}</p>
       <label>
         Subject
@@ -181,7 +183,30 @@ function Result({ task, runner }: { task: Task; runner: SampleRunner }) {
           <CircleHelp />
           Missing context
         </h3>
+        {!task.remote && task.events.some((e) => e.display_key === 'job.calendar') && (
+          <p>Only the narrower calendar request was completed. Email remains unverified.</p>
+        )}
         <p>{b.missing_context.join(' ') || 'No gaps in the selected sample sources.'}</p>
+        {task.remote &&
+          runner instanceof ApiRunner &&
+          task.job.state === 'partial' &&
+          task.sample === 'revoked-gmail' &&
+          !task.remote.pending &&
+          (task.remote.calendarOnly ? (
+            <p role="status">Calendar only accepted on this device. The result remains partial.</p>
+          ) : (
+            <>
+              <Consent
+                api={runner.workspace}
+                recovery={{
+                  account: task.inputs.account,
+                  job: task.job.job_id,
+                  retry: (authorization) => runner.retryGmail(task, authorization),
+                }}
+              />
+              <button onClick={() => runner.acceptCalendar(task)}>Finish with calendar only</button>
+            </>
+          ))}
         {!task.remote && task.job.state === 'partial' && (
           <div className="buttons">
             <button onClick={() => runner.recover(task, 'reconnect')}>Reconnect</button>
@@ -218,9 +243,10 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
           {task.remote.error && <button onClick={() => runner.sync(task)}>Retry connection</button>}
           {!task.remote.pending && (
             <div className="buttons">
-              {task.remote.controls.includes('retry') && (
-                <button onClick={() => runner.send(task, 'retry')}>Retry job</button>
-              )}
+              {task.remote.controls.includes('retry') &&
+                !(state === 'partial' && task.sample === 'revoked-gmail') && (
+                  <button onClick={() => runner.send(task, 'retry')}>Retry job</button>
+                )}
               {task.remote.controls.includes('change') &&
                 ['northwind', 'alpine']
                   .filter((id) => id !== meeting?.event_id)

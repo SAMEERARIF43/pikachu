@@ -1045,3 +1045,24 @@ time {
 }
 .runner-settings button{justify-self:start}
 .network-status{color:#ffdb88;overflow-wrap:anywhere}
+.runner-settings fieldset,
+.workspace,
+.surface {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+.runner-settings fieldset {border:0}
+.workspace {margin-block:20px;overflow-wrap:anywhere}
+.workspace .surface {
+  background:var(--wash);
+  border:1px solid var(--edge);
+  padding:16px;
+  border-radius:16px;
+}
+.surface h3,.workspace h2 {margin:0}
+.surface strong,.surface a {color:var(--mint)}
+.surface code {color:var(--muted);font-size:13px;white-space:normal}
+.surface button {justify-self:start}
+.history-actions {margin:8px 0 20px}
+.history-actions .buttons {margin:6px 0}
