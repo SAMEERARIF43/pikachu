@@ -24,9 +24,30 @@ export type Preferences = typeof defaults
 const storageKey = 'pebble.preferences'
 export function readPrefs(): Preferences {
   try {
-    return { ...defaults, ...JSON.parse(localStorage.getItem(storageKey) ?? '{}') }
+    const saved: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '{}')
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return { ...defaults }
+    const values: Record<string, unknown> = { ...saved }
+    return {
+      name: typeof values.name === 'string' ? values.name : defaults.name,
+      color:
+        typeof values.color === 'string' && /^#[a-f\d]{6}$/i.test(values.color)
+          ? values.color
+          : defaults.color,
+      petId: typeof values.petId === 'string' ? values.petId : defaults.petId,
+      glasses: typeof values.glasses === 'boolean' ? values.glasses : defaults.glasses,
+      flower: typeof values.flower === 'boolean' ? values.flower : defaults.flower,
+      plain: typeof values.plain === 'boolean' ? values.plain : defaults.plain,
+      hidden: typeof values.hidden === 'boolean' ? values.hidden : defaults.hidden,
+      reduced: typeof values.reduced === 'boolean' ? values.reduced : defaults.reduced,
+      size:
+        values.size === 'small' || values.size === 'medium' || values.size === 'large'
+          ? values.size
+          : defaults.size,
+      onTop: typeof values.onTop === 'boolean' ? values.onTop : defaults.onTop,
+      ready: typeof values.ready === 'boolean' ? values.ready : defaults.ready,
+    }
   } catch {
-    return defaults
+    return { ...defaults }
   }
 }
 

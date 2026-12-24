@@ -116,7 +116,13 @@ export class Workspace extends Client {
     await this.request('connections/' + id(grant.id), signal, undefined, undefined, 'DELETE')
   }
   private forgotten() {
-    const saved: string[] = JSON.parse(localStorage.getItem(this.key) ?? '[]')
+    const saved: unknown = JSON.parse(localStorage.getItem(this.key) ?? '[]')
+    // A corrupt tombstone list must not make a forgotten item visible again.
+    if (
+      !Array.isArray(saved) ||
+      saved.some((entry) => typeof entry !== 'string' || !/^[\w-]{1,128}$/.test(entry))
+    )
+      throw Error('Invalid local deletion record')
     return new Set([...saved, ...this.deleted])
   }
   async memories(signal: AbortSignal): Promise<Memory[]> {
@@ -125,6 +131,9 @@ export class Workspace extends Client {
     return items.map(memory).filter((m) => !hidden.has(m.id))
   }
   async save(item: Omit<Memory, 'id'>, signal: AbortSignal, existing?: string): Promise<Memory> {
+    // Refuse writes while deletion records cannot be trusted.
+    const hidden = this.forgotten()
+    if (existing && hidden.has(existing)) throw Error('Stale memory')
     const r = await this.request(
       existing ? 'memory/' + id(existing) : 'memory',
       signal,
