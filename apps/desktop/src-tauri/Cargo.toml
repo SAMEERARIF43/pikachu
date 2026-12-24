@@ -1,8 +1,12 @@
 [package]
-name = "pikachu-desktop"
-version = "0.0.0"
+name = "pebble-desktop"
+version = "0.1.0"
 edition = "2021"
 publish = false
 
+[build-dependencies]
+tauri-build = "2"
+
 [dependencies]
-tauri = "2"
+tauri = { version = "2.13", features = ["tray-icon", "macos-private-api"] }
+tauri-plugin-global-shortcut = "2.4"

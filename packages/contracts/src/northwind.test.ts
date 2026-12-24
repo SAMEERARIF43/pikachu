@@ -167,3 +167,11 @@ test("duplicate, skipped and cross-job events cannot advance the cursor", () => 
   assert.throws(() => acceptEvent(current, events[2]), /Out of order/);
   assert.throws(() => acceptEvent(current, { ...events[1], job_id: "elsewhere" }), /Wrong job/);
 });
+
+test("a stopped job rejects late events, briefs and redirects even with matching revision", () => {
+  const { expected: { job, brief, events } } = load("standard.json");
+  const stopped: Job = { ...job, state: "stopped", last_sequence: 5 };
+  assert.throws(() => acceptEvent(stopped, events[5]), /Job stopped/);
+  assert.throws(() => redirect(stopped, stopped.version), /Job stopped/);
+  assert.throws(() => verifyBrief(stopped, brief, new Set(["northwind", "nw-old", "nw-new"])), /Job stopped/);
+});

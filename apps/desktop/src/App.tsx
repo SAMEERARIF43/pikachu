@@ -1,0 +1,503 @@
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import {
+  ArrowRight,
+  ArrowUp,
+  CalendarDays,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  CircleHelp,
+  ClipboardList,
+  Command,
+  CornerDownLeft,
+  ListChecks,
+  MailX,
+  Plus,
+  Settings2,
+  ShieldCheck,
+  Shuffle,
+  Sprout,
+  X,
+} from 'lucide-react'
+import { Scene, colors, type Pose } from './Pet'
+import { readPrefs, useDesktop, type Preferences } from './desktop'
+import { Detail } from './Detail'
+import { SampleRunner, type Task } from './runner'
+import { titles, samples, steps, type Sample } from './samples'
+
+const tabs = ['Active', 'Needs attention', 'History'] as const
+type Tab = (typeof tabs)[number]
+type Page = 'welcome' | 'launcher' | 'activity' | 'detail' | 'settings'
+const icons = {
+  standard: CalendarDays,
+  'ambiguous-meeting': CircleHelp,
+  'changed-intent': Shuffle,
+  'revoked-gmail': MailX,
+}
+const scenarios = Object.keys(titles) as Sample[]
+const builtin = new SampleRunner()
+function group(t: Task): Tab {
+  if (['partial', 'failed', 'needs_input'].includes(t.job.state)) return 'Needs attention'
+  return ['completed', 'stopped'].includes(t.job.state) ? 'History' : 'Active'
+}
+function status(t: Task) {
+  return t.job.state.replace('_', ' ')
+}
+function last(t: Task) {
+  const key = t.events.at(-1)?.display_key
+  return key ? (steps[key] ?? key) : 'Starting local sample'
+}
+function NameAndColor({
+  prefs,
+  patch,
+}: {
+  prefs: Preferences
+  patch: (p: Partial<Preferences>) => void
+}) {
+  return (
+    <div className="custom">
+      <label>
+        Pet name
+        <input
+          maxLength={24}
+          placeholder="Pebble"
+          value={prefs.name}
+          onChange={(e) => patch({ name: e.target.value })}
+        />
+      </label>
+      <fieldset>
+        <legend>Color</legend>
+        <div className="swatches">
+          {Object.entries(colors).map(([name, value]) => (
+            <button
+              key={name}
+              aria-label={name}
+              title={name}
+              style={{ background: value }}
+              aria-pressed={prefs.color === value}
+              onClick={() => patch({ color: value })}
+            >
+              {prefs.color === value && <Check />}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+    </div>
+  )
+}
+
+function Launcher({
+  run,
+  recent,
+  view,
+  dismiss,
+}: {
+  run: (sample: Sample) => void
+  recent: Task[]
+  view: (t: Task) => void
+  dismiss: () => void
+}) {
+  const [query, change] = useState('')
+  function submit() {
+    const sample = /revok|permission|lost access/i.test(query)
+      ? 'revoked-gmail'
+      : /ambiguous|two meetings|overlap/i.test(query)
+        ? 'ambiguous-meeting'
+        : /friday|alpine|changed intent|switch/i.test(query)
+          ? 'changed-intent'
+          : 'standard'
+    run(sample)
+  }
+  return (
+    <>
+      <div className="row">
+        <h1>Run a sample</h1>
+        <button className="icon" aria-label="Dismiss launcher" onClick={dismiss}>
+          <X />
+        </button>
+      </div>
+      <p>Try a fictional meeting request. Everything runs locally.</p>
+      <div className="composer">
+        <textarea
+          aria-label="Sample request"
+          autoFocus
+          rows={3}
+          value={query}
+          onChange={(e) => change(e.target.value)}
+          placeholder={samples.standard.request}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              if (!e.repeat) submit()
+            }
+          }}
+        />
+        <div className="row">
+          <small>
+            Enter to run <CornerDownLeft /> · Shift + Enter for a new line
+          </small>
+          <button className="primary icon" aria-label="Run request" onClick={submit}>
+            <ArrowUp />
+          </button>
+        </div>
+      </div>
+      <h3>Quick samples</h3>
+      <div className="chips">
+        {scenarios.map((key) => {
+          const Icon = icons[key]
+          return (
+            <button onClick={() => run(key)} key={key}>
+              <Icon />
+              {titles[key]}
+            </button>
+          )
+        })}
+      </div>
+      <small>Requests match these four examples only. Other text runs the meeting brief.</small>
+      {recent.length > 0 && (
+        <>
+          <h3>Recent tasks</h3>
+          {recent.slice(0, 2).map((t) => (
+            <button className="row recent" key={t.job.job_id} onClick={() => view(t)}>
+              {titles[t.sample]} · {status(t)} <ChevronRight />
+            </button>
+          ))}
+        </>
+      )}
+    </>
+  )
+}
+
+export function App({ runner = builtin }: { runner?: SampleRunner }) {
+  const [prefs, set] = useState(readPrefs)
+  const patch = (p: Partial<Preferences>) => set((old) => ({ ...old, ...p }))
+  const [page, go] = useState<Page>(prefs.ready ? 'launcher' : 'welcome')
+  const [tab, select] = useState<Tab>('Active')
+  const [selected, pick] = useState<Task>()
+  const [back, remember] = useState<Page>('welcome')
+  const [celebrate, cheer] = useState(false)
+  const heading = useRef<HTMLElement>(null)
+  const revision = useSyncExternalStore(runner.subscribe, runner.snapshot)
+  const all = runner.tasks
+  const active = all.filter((t) => group(t) === 'Active')
+  const attention = all.filter((t) => group(t) === 'Needs attention')
+  function currentPose(): Pose {
+    if (attention.some((t) => t.job.state === 'needs_input')) return 'question'
+    if (attention.some((t) => t.job.state === 'failed')) return 'error'
+    if (active.some((t) => t.job.state === 'running')) return 'working'
+    if (active.some((t) => t.job.state === 'sending')) return 'attentive'
+    if (active.length || attention.length) return 'waiting'
+    if (celebrate) return 'success'
+    if (page === 'launcher') return 'attentive'
+    return page === 'activity' && !all.length ? 'sleeping' : 'neutral'
+  }
+  const pose = currentPose()
+  function settings() {
+    remember(page)
+    go('settings')
+  }
+  function activity(tab: Tab) {
+    select(tab)
+    go('activity')
+  }
+  function launcher() {
+    if (page !== 'launcher') {
+      remember(page)
+      go('launcher')
+    } else heading.current?.querySelector('textarea')?.focus()
+  }
+  function dismiss() {
+    if (page === 'settings') go(back)
+    else if (page === 'launcher') {
+      if (isTauri()) void invoke('dismiss')
+      else go(selected ? 'detail' : 'activity')
+    } else if (page === 'detail') activity(selected ? group(selected) : 'Active')
+  }
+  function view(t: Task) {
+    pick(t)
+    go('detail')
+  }
+  // Keep the same key for repeated activation until the submitting surface unmounts.
+  const pendingKey = useRef<string | null>(null)
+  function start(sample: Sample) {
+    pendingKey.current ??= crypto.randomUUID()
+    const task = runner.submit(sample, pendingKey.current)
+    patch({ ready: true, name: prefs.name.trim() || 'Pebble' })
+    view(task)
+  }
+  const error = useDesktop(prefs, pose, (action) => {
+    if (action === 'visibility') set((old) => ({ ...old, hidden: !old.hidden }))
+    if (action === 'plain') set((old) => ({ ...old, plain: !old.plain }))
+    if (action === 'active') activity('Active')
+    if (action === 'launcher') launcher()
+  })
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (e.key === 'Escape') dismiss()
+      if (e.code === 'Space' && (e.metaKey || e.ctrlKey) && e.shiftKey) {
+        e.preventDefault()
+        launcher()
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  })
+  useLayoutEffect(() => {
+    // The persistent activity indicator also acknowledges background updates.
+    if (runner.latest) runner.visual(runner.latest)
+    if (page === 'detail' && selected) pendingKey.current = null
+  }, [revision, page, selected, runner])
+  useEffect(() => {
+    // Avoid a forced layout on the submission path. Keep launcher autofocus intact.
+    if (page === 'launcher') return
+    if (page !== 'detail') {
+      heading.current?.focus({ preventScroll: true })
+      heading.current?.scrollTo?.(0, 0)
+      return
+    }
+    const frame = requestAnimationFrame(() => {
+      heading.current?.focus({ preventScroll: true })
+      heading.current?.scrollTo?.(0, 0)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [page, selected])
+  const done = all.filter((t) => t.job.state === 'completed').length
+  useEffect(() => {
+    if (!done) return
+    cheer(true)
+    const timer = setTimeout(() => cheer(false), 1350)
+    return () => clearTimeout(timer)
+  }, [done])
+
+  const name = prefs.name.trim() || 'Pebble'
+  const welcome = page === 'welcome'
+  const patchToggle = (label: string, key: 'plain' | 'hidden' | 'reduced' | 'onTop') => (
+    <label className="toggle">
+      <input type="checkbox" checked={prefs[key]} onChange={() => patch({ [key]: !prefs[key] })} />
+      {label}
+    </label>
+  )
+  const latest = runner.latest
+  return (
+    <div className={'frame ' + (prefs.reduced ? 'reduced ' : '') + page}>
+      <header>
+        <div className="brand">
+          <Sprout />
+          Pebble
+        </div>
+        <div className="tools">
+          {welcome ? (
+            <span className="local">
+              <ShieldCheck />
+              Local sample
+            </span>
+          ) : (
+            <>
+              <button onClick={launcher} aria-label="Open launcher">
+                <Plus />
+                New sample
+              </button>
+              <button onClick={() => activity('Active')} aria-label="Activity">
+                <ListChecks />
+                <span>Activity</span>
+                {active.length || attention.length ? ' ' + (active.length + attention.length) : ''}
+              </button>
+            </>
+          )}
+          <button
+            className="icon"
+            aria-label="Settings"
+            onClick={() => (page === 'settings' ? go(back) : settings())}
+          >
+            <Settings2 />
+          </button>
+        </div>
+      </header>
+      <div className="layout">
+        <aside>
+          {welcome ? (
+            <Scene color={prefs.color} pose={pose} plain={prefs.plain} hidden={prefs.hidden} />
+          ) : (
+            <>
+              <button className="portrait" aria-label="Launch sample" onClick={launcher}>
+                {prefs.hidden ? (
+                  <span className="shortcut">
+                    <Command /> ⇧ Space
+                  </span>
+                ) : (
+                  <Scene color={prefs.color} pose={pose} plain={prefs.plain} hidden={false} />
+                )}
+              </button>
+              <div className="companion">
+                <h2>{name}</h2>
+                <small>
+                  <span className="dot" />
+                  Local only
+                </small>
+              </div>
+              <nav aria-label="Activity panel">
+                {tabs.map((t) => (
+                  <button
+                    key={t}
+                    aria-current={page === 'activity' && tab === t ? 'page' : undefined}
+                    onClick={() => activity(t)}
+                  >
+                    {t} <span>{all.filter((a) => group(a) === t).length}</span>
+                  </button>
+                ))}
+              </nav>
+              <button className="shortcut" onClick={launcher}>
+                <Command /> ⇧ Space <span>Launcher</span>
+              </button>
+            </>
+          )}
+        </aside>
+        <main ref={heading} tabIndex={-1}>
+          {error && <p role="alert">{error}</p>}
+          {welcome && (
+            <>
+              <h1>Meet {name}</h1>
+              <p>
+                Your desktop companion for meeting prep. Try a fictional sample that stays on this
+                device.
+              </p>
+              <NameAndColor prefs={prefs} patch={patch} />
+              {patchToggle('Plain icon', 'plain')}
+              <button className="primary try" onClick={() => start('standard')}>
+                Try sample <ArrowRight />
+              </button>
+              <button className="connect" aria-label="Connect account" disabled>
+                Connect account <small>Stage B</small>
+              </button>
+              <button
+                className="skip"
+                onClick={() => {
+                  patch({ ready: true, name })
+                  launcher()
+                }}
+              >
+                Skip
+              </button>
+            </>
+          )}
+          {page === 'launcher' && <Launcher run={start} recent={all} view={view} dismiss={dismiss} />}
+          {page === 'settings' && (
+            <>
+              <div className="row">
+                <h1>Settings</h1>
+                <button onClick={dismiss}>Done</button>
+              </div>
+              <NameAndColor prefs={prefs} patch={patch} />
+              <h3>Appearance</h3>
+              <div className="toggles">
+                {patchToggle('Plain icon', 'plain')}
+                {patchToggle('Hide pet', 'hidden')}
+                {patchToggle('Reduced motion', 'reduced')}
+                {patchToggle('Always on top', 'onTop')}
+              </div>
+              <label>
+                Pet size
+                <select value={prefs.size} onChange={(e) => patch({ size: e.target.value })}>
+                  <option value="small">Small</option>
+                  <option value="medium">Medium</option>
+                  <option value="large">Large</option>
+                </select>
+              </label>
+              {isTauri() && (
+                <button
+                  onKeyDown={(e) => {
+                    const d: Record<string, number[]> = {
+                      ArrowLeft: [-30, 0],
+                      ArrowRight: [30, 0],
+                      ArrowUp: [0, -30],
+                      ArrowDown: [0, 30],
+                    }
+                    const delta = d[e.key]
+                    if (delta) {
+                      e.preventDefault()
+                      void invoke('nudge', { dx: delta[0], dy: delta[1] })
+                    }
+                  }}
+                >
+                  Move pet with arrow keys
+                </button>
+              )}
+              <p>
+                Appearance stays on this device. Fictional briefs and drafts last until you quit the app
+                or close this browser tab.
+              </p>
+            </>
+          )}
+          {page === 'activity' && (
+            <>
+              <h1>Activity</h1>
+              <div className="filters">
+                {tabs.map((t) => (
+                  <button key={t} aria-pressed={tab === t} onClick={() => select(t)}>
+                    {t}
+                  </button>
+                ))}
+              </div>
+              <h2>{tab}</h2>
+              {all
+                .filter((t) => group(t) === tab)
+                .map((task) => (
+                  <button className="task" key={task.job.job_id} onClick={() => view(task)}>
+                    <b>
+                      {task.meeting?.title ?? titles[task.sample]} · {status(task)}
+                    </b>
+                    <span>
+                      {runner.position(task) ? 'Queue position ' + runner.position(task) : last(task)}
+                    </span>
+                    <small>
+                      {task.inputs.account} ·{' '}
+                      {new Date(task.events.at(-1)?.timestamp_utc ?? Date.now()).toLocaleTimeString()}
+                    </small>
+                  </button>
+                ))}
+              {!all.some((t) => group(t) === tab) && (
+                <div className="empty">
+                  <ClipboardList />
+                  <p>
+                    {tab === 'History'
+                      ? 'No finished samples yet.'
+                      : tab === 'Active'
+                        ? 'No active samples.'
+                        : 'Nothing needs your attention.'}
+                  </p>
+                  <button className="primary" onClick={launcher}>
+                    Open launcher
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+          {page === 'detail' && selected && (
+            <>
+              <div className="row detail-top">
+                <button aria-label="Back to activity" onClick={() => activity(group(selected))}>
+                  <ChevronLeft />
+                  Activity
+                </button>
+                <span className="pill">{status(selected)}</span>
+              </div>
+              <small>{titles[selected.sample]} · Fictional sample</small>
+              {!selected.meeting && selected.job.state !== 'needs_input' && <h2>{last(selected)}</h2>}
+              <Detail key={selected.job.job_id} runner={runner} task={selected} />
+            </>
+          )}
+        </main>
+      </div>
+      <div className="sr" role="status" aria-live="polite" aria-atomic="true">
+        {latest &&
+          'Task ' +
+            (all.length - all.indexOf(latest)) +
+            ' · ' +
+            titles[latest.sample] +
+            ' · ' +
+            last(latest)}
+      </div>
+    </div>
+  )
+}

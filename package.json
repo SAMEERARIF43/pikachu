@@ -10,7 +10,11 @@
   ],
   "scripts": {
     "schema": "node packages/contracts/src/export.ts",
-    "test": "tsc --noEmit && node --test packages/contracts/src/*.test.ts"
+    "test": "node --test packages/contracts/src/*.test.ts && npm test -w @pikachu/desktop",
+    "typecheck": "tsc --noEmit && npm run typecheck -w @pikachu/desktop",
+    "build": "npm run build -w @pikachu/desktop",
+    "dev": "npm run dev -w @pikachu/desktop",
+    "desktop": "npm run tauri -w @pikachu/desktop -- dev"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
