@@ -1,13 +1,5 @@
-import {
-  acceptEvent,
-  parse,
-  redirect,
-  verifyBrief,
-  type Job,
-  type JobEvent,
-  type MeetingBrief,
-  type Scenario,
-} from '@pikachu/contracts'
+import { acceptEvent, parse, redirect, verifyBrief } from './contracts'
+import type { Job, JobEvent, MeetingBrief, Scenario } from '@pikachu/contracts'
 import { calendarOnly, samples, type Meeting, type Sample } from './samples'
 
 export interface Marks {
@@ -19,6 +11,16 @@ export interface Marks {
 }
 
 export interface Task {
+  remote?: {
+    cursor: number
+    confirmed: number
+    submitted: boolean
+    conflict?: import('./api').Action
+    pending?: import('./api').Command
+    error?: string
+    choices: string[]
+    controls: import('./api').Action[]
+  }
   request_key: string
   sample: Sample
   job: Job
@@ -84,8 +86,8 @@ export class SampleRunner {
   }
   snapshot = () => this.counter
   latest?: Task
-  private notify(task: Task) {
-    this.latest = task
+  protected notify(task?: Task) {
+    if (task) this.latest = task
     this.counter++
     this.subscribers.forEach((fn) => fn())
   }

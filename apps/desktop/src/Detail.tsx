@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import type { MeetingBrief, PrivateDraft } from '@pikachu/contracts'
 import { steps, type Meeting } from './samples'
+import { ApiRunner } from './apiRunner'
 import { type SampleRunner, type Task } from './runner'
 
 function schedule(m: Meeting) {
@@ -181,7 +182,7 @@ function Result({ task, runner }: { task: Task; runner: SampleRunner }) {
           Missing context
         </h3>
         <p>{b.missing_context.join(' ') || 'No gaps in the selected sample sources.'}</p>
-        {task.job.state === 'partial' && (
+        {!task.remote && task.job.state === 'partial' && (
           <div className="buttons">
             <button onClick={() => runner.recover(task, 'reconnect')}>Reconnect</button>
             <button onClick={() => runner.recover(task, 'calendar')}>Finish with calendar only</button>
@@ -202,6 +203,39 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
   const position = runner.position(task)
   return (
     <>
+      {runner instanceof ApiRunner && task.remote && (
+        <>
+          <p className={task.remote.error ? 'network-status' : ''} role="status">
+            {task.remote.error && task.remote.error + ' · '}Last confirmed update{' '}
+            {task.remote.confirmed ? new Date(task.remote.confirmed).toLocaleString() : 'unavailable'}
+          </p>
+          {task.remote.conflict && (
+            <p role="alert">
+              Server rejected {task.remote.conflict}. Review the current job ({state}) before choosing
+              another action.
+            </p>
+          )}
+          {task.remote.error && <button onClick={() => runner.sync(task)}>Retry connection</button>}
+          {!task.remote.pending && (
+            <div className="buttons">
+              {task.remote.controls.includes('retry') && (
+                <button onClick={() => runner.send(task, 'retry')}>Retry job</button>
+              )}
+              {task.remote.controls.includes('change') &&
+                ['northwind', 'alpine']
+                  .filter((id) => id !== meeting?.event_id)
+                  .map((id) => (
+                    <button key={id} onClick={() => runner.send(task, 'change', id)}>
+                      Change to {id === 'alpine' ? 'Alpine' : 'Northwind'}
+                    </button>
+                  ))}
+            </div>
+          )}
+          {task.remote.pending && task.remote.pending.command !== 'stop' && (
+            <p role="status">Awaiting {task.remote.pending.command} confirmation</p>
+          )}
+        </>
+      )}
       {meeting && (
         <section className="meeting">
           <h3>
@@ -215,12 +249,12 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
         </section>
       )}
       {position > 0 && <p>Waiting in queue · Position {position}</p>}
-      {state === 'needs_input' && (
+      {state === 'needs_input' && !task.remote?.pending && (
         <>
           <h2>Which meeting?</h2>
           <p>Choose a calendar event before checking any email.</p>
           {inputs.calendar
-            .filter((m) => inputs.expected.choices.includes(m.event_id))
+            .filter((m) => (task.remote?.choices ?? inputs.expected.choices).includes(m.event_id))
             .map((m) => (
               <button
                 className="choice"
@@ -233,20 +267,22 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
                 </small>
               </button>
             ))}
-          <details>
-            <summary>Choose another event</summary>
-            {inputs.calendar
-              .filter((m) => !inputs.expected.choices.includes(m.event_id))
-              .map((m) => (
-                <button
-                  className="choice"
-                  key={m.event_id}
-                  onClick={() => runner.choose(task, m.event_id)}
-                >
-                  {m.title} · {schedule(m)} · {m.organizer}
-                </button>
-              ))}
-          </details>
+          {!task.remote && (
+            <details>
+              <summary>Choose another event</summary>
+              {inputs.calendar
+                .filter((m) => !inputs.expected.choices.includes(m.event_id))
+                .map((m) => (
+                  <button
+                    className="choice"
+                    key={m.event_id}
+                    onClick={() => runner.choose(task, m.event_id)}
+                  >
+                    {m.title} · {schedule(m)} · {m.organizer}
+                  </button>
+                ))}
+            </details>
+          )}
         </>
       )}
       {task.brief && <Result task={task} runner={runner} />}
@@ -255,28 +291,33 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
         <p>Could not verify or save the sample. Check local storage and try again.</p>
       )}
       <div className="buttons">
-        {state === 'running' && (
+        {!task.remote?.pending && state === 'running' && (
           <button onClick={() => runner.pause(task)}>
             <Pause />
             Pause
           </button>
         )}
-        {state === 'paused' && (
+        {!task.remote?.pending && state === 'paused' && (
           <button onClick={() => runner.resume(task)}>
             <Play />
             Resume
           </button>
         )}
-        {['queued', 'sending', 'needs_input', 'running', 'paused'].includes(state) && (
-          <button onClick={() => runner.stop(task)}>
-            <Square />
-            Stop
-          </button>
-        )}
+        {!task.remote?.pending &&
+          ['queued', 'sending', 'needs_input', 'running', 'paused'].includes(state) && (
+            <button onClick={() => runner.stop(task)}>
+              <Square />
+              Stop
+            </button>
+          )}
       </div>
       <section className="timeline">
         <h3>Progress timeline</h3>
-        {!events.length && <p>Starting local sample…</p>}
+        {!events.length && (
+          <p>
+            {task.remote?.submitted ? 'Snapshot loaded. No new events.' : 'Waiting for confirmation…'}
+          </p>
+        )}
         <ol>
           {events.map((event) => (
             <li key={event.sequence}>

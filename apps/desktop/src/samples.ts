@@ -1,4 +1,5 @@
-import { parse, type MeetingBrief, type Scenario } from '@pikachu/contracts'
+import { parse } from './contracts'
+import type { MeetingBrief, Scenario } from '@pikachu/contracts'
 import standard from '../../../fixtures/northwind/standard.json'
 import ambiguous from '../../../fixtures/northwind/ambiguous-meeting.json'
 import revoked from '../../../fixtures/northwind/revoked-gmail.json'
@@ -21,7 +22,7 @@ export const titles: Record<Sample, string> = {
 }
 
 export const steps: Record<string, string> = {
-  'job.queued': 'Accepted locally',
+  'job.queued': 'Request queued',
   'calendar.search': 'Checking the sample calendar',
   'calendar.matched': 'Meeting found',
   'gmail.fetch': 'Checking sample messages',
@@ -29,10 +30,22 @@ export const steps: Record<string, string> = {
   'brief.verified': 'Brief verified',
   'calendar.choose_meeting': 'Choose a meeting',
   'gmail.permission_revoked': 'Gmail access revoked',
-  'job.redirected': 'Switched to Friday’s Alpine review',
+  'job.redirected': 'Meeting changed',
   'job.reconnect': 'Sample Gmail reconnected',
   'job.calendar': 'Scope changed to calendar only',
   'job.choose': 'Meeting selected',
+  'job.pausing': 'Pausing',
+  'job.paused': 'Paused',
+  'job.resumed': 'Resume queued',
+  'job.stopping': 'Stopping',
+  'job.stopped': 'Stopped',
+  'job.retry': 'Retry queued',
+  'job.clarified': 'Meeting selected',
+  'gmail.missing': 'Required messages unavailable',
+  'job.retry_scheduled': 'Retry scheduled',
+  'job.retries_exhausted': 'Retry limit reached',
+  'brief.invalid': 'Verification failed',
+  'calendar.choice_expired': 'Choice expired',
 }
 
 // The Tuesday kickoff has no matching messages. Never borrow the Friday review's claims.
