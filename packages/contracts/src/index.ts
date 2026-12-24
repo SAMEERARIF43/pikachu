@@ -21,6 +21,7 @@ export function parse<K extends keyof Contracts>(name: K, data: unknown): Static
 
 // Revisions track changes of intent. Ordinary progress advances only the job-wide cursor.
 export function redirect(job: Job, expectedVersion: number): Job {
+  if (job.state === "stopped") throw new Error("Job stopped");
   if (job.version !== expectedVersion) throw new Error("Version conflict");
   return parse("Job", { ...job, version: job.version + 1, state: "queued" });
 }
@@ -32,6 +33,7 @@ function checkScope(job: Job, item: Pick<JobEvent, "job_id" | "revision">) {
 }
 
 export function acceptEvent(job: Job, data: unknown): Job {
+  if (job.state === "stopped") throw new Error("Job stopped");
   const event = parse("JobEvent", data);
   checkScope(job, event);
   if (event.sequence !== job.last_sequence + 1) throw new Error("Out of order event");
@@ -47,6 +49,7 @@ export function acceptEvent(job: Job, data: unknown): Job {
 
 // Pass IDs retrieved for this specific revision, never the brief's own list of IDs.
 export function verifyBrief(job: Job, data: unknown, retrieved: ReadonlySet<string>): MeetingBrief {
+  if (job.state === "stopped") throw new Error("Job stopped");
   const brief = parse("MeetingBrief", data);
   checkScope(job, brief);
   if (brief.draft) checkScope(job, brief.draft);

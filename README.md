@@ -1,10 +1,18 @@
-# Pikachu desktop pet assistant
+# Pebble desktop pet assistant
 
-[docs/PRD.md](docs/PRD.md) is the product source of truth. Stage A, days 1–3 covers contracts and offline test data. The desktop and API folders reserve future packages. Neither has a runnable entry point.
+[docs/PRD.md](docs/PRD.md) is the product source of truth. Stage A, days 4–7 adds an offline React app and a Tauri 2 shell for Apple silicon. No backend, external accounts or model calls are used.
 
 ## Local checks
 
-Use Node.js 24 and npm 11. Run `npm ci`, then `npm test` from the root. Tests type-check the shared package and exercise every JSON scenario in [fixtures/northwind](fixtures/northwind). All names, timestamps and sample links are synthetic. The tests require no network, credentials, Rust build or Python service.
+Use Node.js 24 and npm 11. Run `npm ci`, then `npm run typecheck`, `npm run build` and `npm test` from the root. Tests exercise every JSON scenario in [fixtures/northwind](fixtures/northwind). All names, timestamps and sample links are synthetic. The tests require no network, credentials, Rust build or Python service.
+
+## Desktop sample
+
+- Browser development uses `npm run dev` on loopback port 1420. On an Apple silicon Mac with Xcode command-line tools and an up-to-date stable Rust toolchain, run `npm run desktop` instead. A development server and the Tauri dev command cannot both own that port.
+- After installing and caching dependencies, a packaged app uses only bundled assets. For native verification run `cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --target aarch64-apple-darwin`. Verify tray, drag, multiple displays, shortcut conflicts, focus and VoiceOver on hardware. Transparent windows use the macOS private API feature, which affects Mac App Store distribution.
+- Try sample runs the fictional Northwind brief. Skip opens all four cases. The launcher matches preset keywords locally. Press Command+Shift+Space, Enter to submit, Shift+Enter for a newline and Escape to dismiss. Quitting stops local work. Closing the Tauri panel hides it and leaves the app running.
+- Appearance preferences use local storage. Drafts and sample results use session storage, with in-memory history for the current run. Reloading the UI starts a fresh history. Save privately never sends a message. Reconnect only simulates restored access.
+- The time of visual response is measured when React commits the first visible status. It is separate from physical display latency. Sample timers use a 130 ms receipt and 450 ms steps. At most two tasks execute concurrently. Input waits and pauses release their slot.
 
 ## Shared contracts
 

@@ -1,0 +1,36 @@
+{
+  "$schema": "../../../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Pebble",
+  "version": "0.1.0",
+  "identifier": "app.pebble.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "macOSPrivateApi": true,
+    "windows": [
+      {
+        "label": "main", "title": "Pebble", "center": true,
+        "width": 920, "height": 676, "minWidth": 390, "minHeight": 480, "focus": false
+      },
+      {
+        "label": "pet", "title": "Pebble companion", "url": "index.html",
+        "width": 128, "height": 128, "visible": false, "focus": false,
+        "focusable": false, "transparent": true, "decorations": false,
+        "resizable": false, "shadow": false, "skipTaskbar": true, "acceptFirstMouse": true
+      }
+    ],
+    "security": {
+      "capabilities": [
+        { "identifier": "local-events", "windows": ["main","pet"],
+          "permissions": ["core:event:allow-listen","core:event:allow-unlisten","core:event:allow-emit-to"] },
+        { "identifier": "pet-drag", "windows": ["pet"], "permissions": ["core:window:allow-start-dragging"] }
+      ],
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'"
+    }
+  },
+  "bundle": { "active": true, "targets": ["app"], "icon": ["icons/icon.png"], "macOS": { "minimumSystemVersion": "13.0" } }
+}
