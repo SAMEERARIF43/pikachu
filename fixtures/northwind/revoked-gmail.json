@@ -1,0 +1,178 @@
+{
+  "now_utc": "2026-06-09T16:00:00Z",
+  "time_zone": "America/Los_Angeles",
+  "account": "sam@example.com",
+  "request": "Get me ready for my next client meeting and draft a follow-up.",
+  "calendar": [
+    {
+      "event_id": "standup",
+      "title": "Internal stand-up",
+      "starts_at_utc": "2026-06-09T16:15:00Z",
+      "time_zone": "America/Los_Angeles",
+      "organizer": "dev@example.com",
+      "participants": [
+        "sam@example.com",
+        "dev@example.com"
+      ]
+    },
+    {
+      "event_id": "northwind",
+      "title": "Northwind review",
+      "starts_at_utc": "2026-06-09T17:00:00Z",
+      "time_zone": "America/Los_Angeles",
+      "organizer": "alex.chen@northwind.example",
+      "participants": [
+        "sam@example.com",
+        "alex.chen@northwind.example"
+      ]
+    },
+    {
+      "event_id": "alpine",
+      "title": "Alpine review",
+      "starts_at_utc": "2026-06-12T18:00:00Z",
+      "time_zone": "America/Los_Angeles",
+      "organizer": "alex.lee@alpine.example",
+      "participants": [
+        "sam@example.com",
+        "alex.lee@alpine.example"
+      ]
+    }
+  ],
+  "messages": [
+    {
+      "source_id": "nw-old",
+      "sender": "alex.chen@northwind.example",
+      "sent_at_utc": "2026-06-04T19:00:00Z",
+      "body": "I will deliver the Northwind prototypes on Friday, June 12."
+    },
+    {
+      "source_id": "nw-new",
+      "sender": "alex.chen@northwind.example",
+      "sent_at_utc": "2026-06-08T19:00:00Z",
+      "body": "Correction for Northwind. I will deliver the prototypes on Monday, June 15 instead of Friday, June 12."
+    },
+    {
+      "source_id": "al-plan",
+      "sender": "alex.lee@alpine.example",
+      "sent_at_utc": "2026-06-08T19:00:00Z",
+      "body": "I will bring Alpine packaging samples to our Friday review on June 12."
+    }
+  ],
+  "gmail": "revoked_during_fetch",
+  "expected": {
+    "job": {
+      "job_id": "job-revoked-gmail",
+      "version": 1,
+      "state": "partial",
+      "last_sequence": 5
+    },
+    "choices": [],
+    "actions": [
+      "reconnect",
+      "finish_calendar_only"
+    ],
+    "brief": {
+      "job_id": "job-revoked-gmail",
+      "revision": 1,
+      "artifact_id": "brief-revoked-gmail",
+      "retrieved_at_utc": "2026-06-09T16:00:02.500Z",
+      "meeting": {
+        "event_id": "northwind",
+        "title": "Northwind review",
+        "starts_at_utc": "2026-06-09T17:00:00Z",
+        "time_zone": "America/Los_Angeles",
+        "organizer": "alex.chen@northwind.example",
+        "participants": [
+          "sam@example.com",
+          "alex.chen@northwind.example"
+        ]
+      },
+      "last_decision": null,
+      "commitments": [],
+      "suggested_agenda": [],
+      "missing_context": [
+        "Gmail access revoked. Email commitments are unknown."
+      ],
+      "evidence": [
+        {
+          "source_id": "northwind",
+          "kind": "calendar",
+          "account": "sam@example.com",
+          "timestamp_utc": "2026-06-09T16:00:01.500Z",
+          "locator": "sample://calendar/northwind",
+          "excerpt": "Northwind review"
+        }
+      ],
+      "draft": null
+    },
+    "events": [
+      {
+        "job_id": "job-revoked-gmail",
+        "revision": 1,
+        "sequence": 1,
+        "timestamp_utc": "2026-06-09T16:00:00.500Z",
+        "type": "queued",
+        "step": "request",
+        "display_key": "job.queued"
+      },
+      {
+        "job_id": "job-revoked-gmail",
+        "revision": 1,
+        "sequence": 2,
+        "timestamp_utc": "2026-06-09T16:00:01.000Z",
+        "type": "step_started",
+        "step": "calendar",
+        "display_key": "calendar.search"
+      },
+      {
+        "job_id": "job-revoked-gmail",
+        "revision": 1,
+        "sequence": 3,
+        "timestamp_utc": "2026-06-09T16:00:01.500Z",
+        "type": "evidence_ready",
+        "step": "calendar",
+        "display_key": "calendar.matched",
+        "artifact_id": "northwind"
+      },
+      {
+        "job_id": "job-revoked-gmail",
+        "revision": 1,
+        "sequence": 4,
+        "timestamp_utc": "2026-06-09T16:00:02.000Z",
+        "type": "step_started",
+        "step": "gmail",
+        "display_key": "gmail.fetch"
+      },
+      {
+        "job_id": "job-revoked-gmail",
+        "revision": 1,
+        "sequence": 5,
+        "timestamp_utc": "2026-06-09T16:00:02.500Z",
+        "type": "partial",
+        "step": "gmail",
+        "display_key": "gmail.permission_revoked",
+        "artifact_id": "brief-revoked-gmail"
+      }
+    ],
+    "timings": [
+      {
+        "job_id": "job-revoked-gmail",
+        "revision": 1,
+        "type": "local_reaction",
+        "elapsed_ms": 25
+      },
+      {
+        "job_id": "job-revoked-gmail",
+        "revision": 1,
+        "type": "receipt",
+        "elapsed_ms": 500
+      },
+      {
+        "job_id": "job-revoked-gmail",
+        "revision": 1,
+        "type": "first_evidence",
+        "elapsed_ms": 1500
+      }
+    ]
+  }
+}
