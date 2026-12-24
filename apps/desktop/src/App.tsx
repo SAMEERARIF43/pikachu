@@ -4,7 +4,6 @@ import {
   ArrowRight,
   ArrowUp,
   CalendarDays,
-  Check,
   ChevronLeft,
   ChevronRight,
   CircleHelp,
@@ -20,7 +19,9 @@ import {
   Sprout,
   X,
 } from 'lucide-react'
-import { Scene, colors, type Pose } from './Pet'
+import { Scene, pack, pebble, type Pose } from './Pet'
+import { Gallery } from './Gallery'
+import { readLibrary } from './importPet'
 import { readPrefs, useDesktop, type Preferences } from './desktop'
 import { Detail } from './Detail'
 import { SampleRunner, type Task } from './runner'
@@ -48,45 +49,6 @@ function last(t: Task) {
   const key = t.events.at(-1)?.display_key
   return key ? (steps[key] ?? key) : 'Starting local sample'
 }
-function NameAndColor({
-  prefs,
-  patch,
-}: {
-  prefs: Preferences
-  patch: (p: Partial<Preferences>) => void
-}) {
-  return (
-    <div className="custom">
-      <label>
-        Pet name
-        <input
-          maxLength={24}
-          placeholder="Pebble"
-          value={prefs.name}
-          onChange={(e) => patch({ name: e.target.value })}
-        />
-      </label>
-      <fieldset>
-        <legend>Color</legend>
-        <div className="swatches">
-          {Object.entries(colors).map(([name, value]) => (
-            <button
-              key={name}
-              aria-label={name}
-              title={name}
-              style={{ background: value }}
-              aria-pressed={prefs.color === value}
-              onClick={() => patch({ color: value })}
-            >
-              {prefs.color === value && <Check />}
-            </button>
-          ))}
-        </div>
-      </fieldset>
-    </div>
-  )
-}
-
 function Launcher({
   run,
   recent,
@@ -171,6 +133,8 @@ function Launcher({
 
 export function App({ runner = builtin }: { runner?: SampleRunner }) {
   const [prefs, set] = useState(readPrefs)
+  const [library, update] = useState(readLibrary)
+  const pet = [...pack, ...library].find((item) => item.id === prefs.petId) ?? pebble
   const patch = (p: Partial<Preferences>) => set((old) => ({ ...old, ...p }))
   const [page, go] = useState<Page>(prefs.ready ? 'launcher' : 'welcome')
   const [tab, select] = useState<Tab>('Active')
@@ -223,10 +187,10 @@ export function App({ runner = builtin }: { runner?: SampleRunner }) {
   function start(sample: Sample) {
     pendingKey.current ??= crypto.randomUUID()
     const task = runner.submit(sample, pendingKey.current)
-    patch({ ready: true, name: prefs.name.trim() || 'Pebble' })
+    patch({ ready: true, name: prefs.name.trim() || pet.name })
     view(task)
   }
-  const error = useDesktop(prefs, pose, (action) => {
+  const error = useDesktop(prefs, pose, pet, (action) => {
     if (action === 'visibility') set((old) => ({ ...old, hidden: !old.hidden }))
     if (action === 'plain') set((old) => ({ ...old, plain: !old.plain }))
     if (action === 'active') activity('Active')
@@ -251,6 +215,7 @@ export function App({ runner = builtin }: { runner?: SampleRunner }) {
   useEffect(() => {
     // Avoid a forced layout on the submission path. Keep launcher autofocus intact.
     if (page === 'launcher') return
+    heading.current?.closest('.frame')?.scrollTo?.(0, 0)
     if (page !== 'detail') {
       heading.current?.focus({ preventScroll: true })
       heading.current?.scrollTo?.(0, 0)
@@ -270,13 +235,23 @@ export function App({ runner = builtin }: { runner?: SampleRunner }) {
     return () => clearTimeout(timer)
   }, [done])
 
-  const name = prefs.name.trim() || 'Pebble'
+  const name = prefs.name.trim() || pet.name
   const welcome = page === 'welcome'
   const patchToggle = (label: string, key: 'plain' | 'hidden' | 'reduced' | 'onTop') => (
     <label className="toggle">
       <input type="checkbox" checked={prefs[key]} onChange={() => patch({ [key]: !prefs[key] })} />
       {label}
     </label>
+  )
+  const gallery = (
+    <Gallery
+      prefs={prefs}
+      patch={patch}
+      selected={pet}
+      library={library}
+      update={update}
+      settings={!welcome}
+    />
   )
   const latest = runner.latest
   return (
@@ -317,7 +292,7 @@ export function App({ runner = builtin }: { runner?: SampleRunner }) {
       <div className="layout">
         <aside>
           {welcome ? (
-            <Scene color={prefs.color} pose={pose} plain={prefs.plain} hidden={prefs.hidden} />
+            <Scene pet={pet} pose={pose} {...prefs} />
           ) : (
             <>
               <button className="portrait" aria-label="Launch sample" onClick={launcher}>
@@ -326,7 +301,7 @@ export function App({ runner = builtin }: { runner?: SampleRunner }) {
                     <Command /> ⇧ Space
                   </span>
                 ) : (
-                  <Scene color={prefs.color} pose={pose} plain={prefs.plain} hidden={false} />
+                  <Scene pet={pet} pose={pose} {...prefs} />
                 )}
               </button>
               <div className="companion">
@@ -357,28 +332,29 @@ export function App({ runner = builtin }: { runner?: SampleRunner }) {
           {error && <p role="alert">{error}</p>}
           {welcome && (
             <>
-              <h1>Meet {name}</h1>
-              <p>
-                Your desktop companion for meeting prep. Try a fictional sample that stays on this
-                device.
-              </p>
-              <NameAndColor prefs={prefs} patch={patch} />
+              <h1>
+                Meet <span>{name}</span>
+              </h1>
+              <p>Your desktop companion for meeting prep. Try a fictional brief, right on your Mac.</p>
+              {gallery}
               {patchToggle('Plain icon', 'plain')}
-              <button className="primary try" onClick={() => start('standard')}>
-                Try sample <ArrowRight />
-              </button>
-              <button className="connect" aria-label="Connect account" disabled>
-                Connect account <small>Stage B</small>
-              </button>
-              <button
-                className="skip"
-                onClick={() => {
-                  patch({ ready: true, name })
-                  launcher()
-                }}
-              >
-                Skip
-              </button>
+              <div className="actions">
+                <button className="primary try" onClick={() => start('standard')}>
+                  Try sample <ArrowRight />
+                </button>
+                <button className="connect" aria-label="Connect account" disabled>
+                  Connect account <small>Stage B</small>
+                </button>
+                <button
+                  className="skip"
+                  onClick={() => {
+                    patch({ ready: true, name })
+                    launcher()
+                  }}
+                >
+                  Skip
+                </button>
+              </div>
             </>
           )}
           {page === 'launcher' && <Launcher run={start} recent={all} view={view} dismiss={dismiss} />}
@@ -388,7 +364,7 @@ export function App({ runner = builtin }: { runner?: SampleRunner }) {
                 <h1>Settings</h1>
                 <button onClick={dismiss}>Done</button>
               </div>
-              <NameAndColor prefs={prefs} patch={patch} />
+              {gallery}
               <h3>Appearance</h3>
               <div className="toggles">
                 {patchToggle('Plain icon', 'plain')}
@@ -445,7 +421,10 @@ export function App({ runner = builtin }: { runner?: SampleRunner }) {
                 .map((task) => (
                   <button className="task" key={task.job.job_id} onClick={() => view(task)}>
                     <b>
-                      {task.meeting?.title ?? titles[task.sample]} · {status(task)}
+                      {task.meeting?.title ?? titles[task.sample]}{' '}
+                      <span className="pill" data-state={task.job.state}>
+                        {status(task)}
+                      </span>
                     </b>
                     <span>
                       {runner.position(task) ? 'Queue position ' + runner.position(task) : last(task)}
@@ -480,7 +459,9 @@ export function App({ runner = builtin }: { runner?: SampleRunner }) {
                   <ChevronLeft />
                   Activity
                 </button>
-                <span className="pill">{status(selected)}</span>
+                <span className="pill" data-state={selected.job.state}>
+                  {status(selected)}
+                </span>
               </div>
               <small>{titles[selected.sample]} · Fictional sample</small>
               {!selected.meeting && selected.job.state !== 'needs_input' && <h2>{last(selected)}</h2>}

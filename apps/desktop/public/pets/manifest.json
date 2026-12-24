@@ -1,0 +1,10 @@
+{
+  "starters": [
+    { "id": "pebble", "name": "Pebble", "accent": "#ace58a" },
+    { "id": "spark", "name": "Spark", "accent": "#ffd378" },
+    { "id": "ember", "name": "Ember", "accent": "#ff9476" },
+    { "id": "cloud", "name": "Cloud", "accent": "#93dafa" },
+    { "id": "byte", "name": "Byte", "accent": "#c1afff" }
+  ],
+  "images": []
+}
