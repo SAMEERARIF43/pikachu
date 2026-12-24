@@ -1,0 +1,175 @@
+import type { Job, JobEvent } from '@pikachu/contracts'
+import { parse } from './contracts'
+import { samples, type Sample } from './samples'
+
+export interface Connection {
+  base: string
+  token: string
+  scope: string
+}
+export type Action = 'pause' | 'resume' | 'stop' | 'clarify' | 'change' | 'retry'
+export type Command = {
+  command: Action
+  expected_version: number
+  command_key: string
+  meeting_id?: string
+}
+interface Reference {
+  artifact_id: string
+  kind: 'brief' | 'draft'
+  revision: number
+  expires_at_utc: string
+}
+export interface Snapshot extends Job {
+  scenario: Sample
+  meeting_id: string | null
+  choices: string[]
+  allowed_controls: Action[]
+  artifacts: Reference[]
+}
+
+export function origin(base: string) {
+  const u = new URL(base)
+  if (
+    !['127.0.0.1', 'localhost'].includes(u.hostname) ||
+    u.protocol !== 'http:' ||
+    u.username ||
+    u.password ||
+    u.pathname !== '/' ||
+    u.search ||
+    u.hash
+  )
+    throw Error('Invalid local API origin')
+  return u.origin
+}
+
+export class ApiError extends Error {
+  readonly status: number
+  readonly requestId: string
+  constructor(status: number, requestId: string) {
+    super(
+      (
+        {
+          401: 'Check the bearer token',
+          403: 'Access denied',
+          404: 'Resource unavailable',
+          409: 'Version or cursor conflict',
+          422: 'Invalid request',
+          429: 'Job limit reached',
+          503: 'Service unavailable',
+        } as Record<number, string>
+      )[status] ?? 'Request failed',
+    )
+    this.status = status
+    this.requestId = requestId
+  }
+}
+
+function snapshot(input: unknown): Snapshot {
+  const s = input as Snapshot
+  const { job_id, state, version, last_sequence } = s
+  parse('Job', { job_id, state, version, last_sequence })
+  if (
+    !Object.hasOwn(samples, s.scenario) ||
+    !Array.isArray(s.allowed_controls) ||
+    !Array.isArray(s.choices) ||
+    !Array.isArray(s.artifacts) ||
+    s.artifacts.some(
+      (a) =>
+        a.revision !== version ||
+        !['brief', 'draft'].includes(a.kind) ||
+        typeof a.artifact_id !== 'string',
+    )
+  )
+    throw Error('Invalid snapshot')
+  return s
+}
+
+export class Client {
+  private connection: Connection
+  constructor(connection: Connection) {
+    this.connection = connection
+  }
+  private async request(path: string, signal: AbortSignal, body?: object, cursor?: number) {
+    const r = await fetch(origin(this.connection.base) + '/v1/' + path, {
+      signal,
+      redirect: 'error',
+      cache: 'no-store',
+      credentials: 'omit',
+      method: body ? 'POST' : 'GET',
+      headers: {
+        Authorization: 'Bearer ' + this.connection.token,
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(cursor === undefined
+          ? {}
+          : { Accept: 'text/event-stream', 'Last-Event-ID': String(cursor) }),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    })
+    if (!r.ok) {
+      const error = await r.json().catch(() => null)
+      throw new ApiError(r.status, typeof error?.request_id === 'string' ? error.request_id : '')
+    }
+    return r
+  }
+  async submit(scenario: Sample, request_key: string, signal: AbortSignal) {
+    return parse('Job', await (await this.request('jobs', signal, { scenario, request_key })).json())
+  }
+  async command(id: string, body: Command, signal: AbortSignal) {
+    return parse('Job', await (await this.request('jobs/' + id + '/commands', signal, body)).json())
+  }
+  async history(signal: AbortSignal) {
+    let offset = 0
+    const jobs: Snapshot[] = []
+    for (;;) {
+      const page = await (await this.request(offset ? 'jobs?offset=' + offset : 'jobs', signal)).json()
+      jobs.push(...page.items.map(snapshot))
+      if (page.next_offset === null) return jobs
+      if (!Number.isSafeInteger(page.next_offset) || page.next_offset <= offset)
+        throw Error('Invalid pagination')
+      offset = page.next_offset
+    }
+  }
+  async job(id: string, signal: AbortSignal) {
+    const s = snapshot(await (await this.request('jobs/' + id, signal)).json())
+    if (s.job_id !== id) throw Error('Wrong job')
+    return s
+  }
+  async artifact(ref: Reference, signal: AbortSignal): Promise<unknown> {
+    return (await this.request('artifacts/' + encodeURIComponent(ref.artifact_id), signal)).json()
+  }
+  async *events(id: string, cursor: number, signal: AbortSignal): AsyncGenerator<JobEvent> {
+    const r = await this.request('jobs/' + id + '/events', signal, undefined, cursor)
+    if (!r.body) throw Error('No stream')
+    const reader = r.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    try {
+      while (!signal.aborted) {
+        const { value, done } = await reader.read()
+        if (done) return
+        buffer += decoder.decode(value, { stream: true })
+        const frames = buffer.split(/\r?\n\r?\n/)
+        buffer = frames.pop()!
+        if (buffer.length > 65536) throw Error('Invalid frame')
+        for (const frame of frames) {
+          const lines = frame.split(/\r?\n/)
+          const data = lines
+            .filter((l) => l.startsWith('data:'))
+            .map((l) => l.slice(5))
+            .join('\n')
+          if (!data) continue
+          const event = parse('JobEvent', JSON.parse(data))
+          const sequence = lines
+            .find((l) => l.startsWith('id:'))
+            ?.slice(3)
+            .trim()
+          if (event.job_id !== id || sequence !== String(event.sequence)) throw Error('Wrong event')
+          yield event
+        }
+      }
+    } finally {
+      void reader.cancel().catch(() => {})
+    }
+  }
+}

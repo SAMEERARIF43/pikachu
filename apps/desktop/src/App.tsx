@@ -19,6 +19,8 @@ import {
   Sprout,
   X,
 } from 'lucide-react'
+import { ApiRunner } from './apiRunner'
+import { RunnerSettings, readConfig } from './RunnerSettings'
 import { Scene, pack, pebble, type Pose } from './Pet'
 import { Gallery } from './Gallery'
 import { readLibrary } from './importPet'
@@ -43,11 +45,13 @@ function group(t: Task): Tab {
   return ['completed', 'stopped'].includes(t.job.state) ? 'History' : 'Active'
 }
 function status(t: Task) {
+  if (t.remote?.pending?.command === 'stop' || t.remote?.conflict === 'stop')
+    return 'Stop pending confirmation'
   return t.job.state.replace('_', ' ')
 }
 function last(t: Task) {
   const key = t.events.at(-1)?.display_key
-  return key ? (steps[key] ?? key) : 'Starting local sample'
+  return key ? (steps[key] ?? key) : t.remote ? status(t) : 'Starting local sample'
 }
 function Launcher({
   run,
@@ -131,7 +135,11 @@ function Launcher({
   )
 }
 
-export function App({ runner = builtin }: { runner?: SampleRunner }) {
+export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
+  const [config, configure] = useState(readConfig)
+  const [remote, connect] = useState(() => (config.enabled ? new ApiRunner(config) : null))
+  const runner = remote ?? local
+  useEffect(() => remote?.start(), [remote])
   const [prefs, set] = useState(readPrefs)
   const [library, update] = useState(readLibrary)
   const pet = [...pack, ...library].find((item) => item.id === prefs.petId) ?? pebble
@@ -265,7 +273,7 @@ export function App({ runner = builtin }: { runner?: SampleRunner }) {
           {welcome ? (
             <span className="local">
               <ShieldCheck />
-              Local sample
+              {remote ? 'Synthetic API' : 'Local sample'}
             </span>
           ) : (
             <>
@@ -308,7 +316,7 @@ export function App({ runner = builtin }: { runner?: SampleRunner }) {
                 <h2>{name}</h2>
                 <small>
                   <span className="dot" />
-                  Local only
+                  {remote ? 'Synthetic API' : 'Local only'}
                 </small>
               </div>
               <nav aria-label="Activity panel">
@@ -329,6 +337,22 @@ export function App({ runner = builtin }: { runner?: SampleRunner }) {
           )}
         </aside>
         <main ref={heading} tabIndex={-1}>
+          {remote?.historyError && (
+            <p className="network-status" role="alert">
+              {remote.historyError} <button onClick={remote.reconnect}>Reconnect API</button>
+            </p>
+          )}
+          {remote &&
+            page !== 'detail' &&
+            all
+              .filter(
+                (t) => t.remote?.pending?.command === 'stop' || t.remote?.conflict || t.remote?.error,
+              )
+              .map((t) => (
+                <button className="recent network-status" key={t.request_key} onClick={() => view(t)}>
+                  {titles[t.sample]} · {status(t)} {t.remote?.error}
+                </button>
+              ))}
           {error && <p role="alert">{error}</p>}
           {welcome && (
             <>
@@ -364,6 +388,15 @@ export function App({ runner = builtin }: { runner?: SampleRunner }) {
                 <h1>Settings</h1>
                 <button onClick={dismiss}>Done</button>
               </div>
+              <RunnerSettings
+                config={config}
+                apply={(next) => {
+                  configure(next)
+                  connect(next.enabled ? new ApiRunner(next) : null)
+                  pick(undefined)
+                  if (back === 'detail') remember('activity')
+                }}
+              />
               {gallery}
               <h3>Appearance</h3>
               <div className="toggles">
@@ -400,8 +433,8 @@ export function App({ runner = builtin }: { runner?: SampleRunner }) {
                 </button>
               )}
               <p>
-                Appearance stays on this device. Fictional briefs and drafts last until you quit the app
-                or close this browser tab.
+                Appearance and draft edits stay on this device. Synthetic API jobs persist on the local
+                server.
               </p>
             </>
           )}
@@ -465,7 +498,11 @@ export function App({ runner = builtin }: { runner?: SampleRunner }) {
               </div>
               <small>{titles[selected.sample]} · Fictional sample</small>
               {!selected.meeting && selected.job.state !== 'needs_input' && <h2>{last(selected)}</h2>}
-              <Detail key={selected.job.job_id} runner={runner} task={selected} />
+              <Detail
+                key={selected.job.job_id + ':' + selected.job.version}
+                runner={runner}
+                task={selected}
+              />
             </>
           )}
         </main>
@@ -477,7 +514,7 @@ export function App({ runner = builtin }: { runner?: SampleRunner }) {
             ' · ' +
             titles[latest.sample] +
             ' · ' +
-            last(latest)}
+            (latest.remote?.pending?.command === 'stop' ? status(latest) : last(latest))}
       </div>
     </div>
   )

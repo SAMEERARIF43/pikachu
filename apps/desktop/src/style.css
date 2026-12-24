@@ -1033,3 +1033,15 @@ time {
     gap: 15px;
   }
 }
+
+.runner-settings {
+ display:grid;
+ gap:12px;
+ margin-top:20px;
+ padding:16px;
+ background:var(--wash);
+ border:1px solid var(--edge);
+ border-radius:16px;
+}
+.runner-settings button{justify-self:start}
+.network-status{color:#ffdb88;overflow-wrap:anywhere}
