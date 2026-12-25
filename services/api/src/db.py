@@ -107,6 +107,7 @@ class Database:
                 conn.isolation_level = None
                 conn.execute("PRAGMA busy_timeout=5000")
                 conn.execute("PRAGMA foreign_keys=ON")
+                conn.execute("PRAGMA secure_delete=ON")
                 conn.execute("PRAGMA journal_mode=WAL")
 
             @event.listens_for(self.engine, "begin")
@@ -130,3 +131,59 @@ class Database:
 
     def read(self):
         return Session(self.engine)
+
+
+class Consent(Base):
+    __tablename__ = "google_consents"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    state_digest: Mapped[str] = mapped_column(unique=True)
+    session_digest: Mapped[str]
+    user_id: Mapped[str]
+    workspace_id: Mapped[str]
+    service: Mapped[str]
+    account: Mapped[str]
+    verifier: Mapped[str | None]
+    expires: Mapped[float]
+    status: Mapped[str]
+    job_id: Mapped[str | None]
+
+
+class Grant(Base):
+    __tablename__ = "google_grants"
+    __table_args__ = (UniqueConstraint("user_id", "workspace_id", "service"),)
+    id: Mapped[str] = mapped_column(primary_key=True)
+    user_id: Mapped[str]
+    workspace_id: Mapped[str]
+    service: Mapped[str]
+    account: Mapped[str]
+    authorization_id: Mapped[str]
+    encrypted_refresh: Mapped[str | None]
+
+
+class Memory(Base):
+    __tablename__ = "memory_items"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    user_id: Mapped[str]
+    workspace_id: Mapped[str]
+    kind: Mapped[str]
+    value: Mapped[str]
+
+
+class DraftEdit(Base):
+    __tablename__ = "private_draft_edits"
+    artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id"), primary_key=True)
+    subject: Mapped[str]
+    body: Mapped[str]
+
+
+class LiveJob(Base):
+    __tablename__ = "google_jobs"
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id"), primary_key=True)
+    account: Mapped[str]
+    calendar_authorization: Mapped[str | None]
+    meeting: Mapped[dict | None] = mapped_column(JSON)
+    mail: Mapped[list | None] = mapped_column(JSON)
+    mail_gap: Mapped[str | None]
+    gmail_authorization: Mapped[str | None]
+    calendar_only: Mapped[bool] = mapped_column(default=False)
+    lease: Mapped[str | None]

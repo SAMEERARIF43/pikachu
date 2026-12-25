@@ -12,7 +12,9 @@ from sqlalchemy.orm import Session
 
 from .contracts import FIXTURES, InvalidOutput
 from .db import Database, Dispatch, Job
+from .google import GoogleConfig, GoogleReader
 from .ledger import emit, redirect
+from .live import advance_live
 from .northwind import candidates
 from .verification import publish, sources
 
@@ -121,8 +123,10 @@ def finish(session: Session, job: Job, pending: Dispatch):
     session.delete(pending)
 
 
-def advance(db: Database, ticket: Ticket, delay: float = 0) -> bool:
+def advance(db: Database, ticket: Ticket, delay: float = 0, *, google=None) -> bool:
     """Recheck both revision and step under lock, before any output can land."""
+    if ticket.step in ("live_calendar", "live_gmail"):
+        return advance_live(db, ticket, google, delay)
     with db.write() as session:
         job = session.get(Job, ticket.job_id)
         pending = session.get(Dispatch, ticket.job_id)
@@ -178,6 +182,8 @@ def advance(db: Database, ticket: Ticket, delay: float = 0) -> bool:
 
 def run():
     db = Database()
+    config = GoogleConfig.from_env()
+    google = GoogleReader(config) if config else None
     delay = float(os.getenv("PEBBLE_STEP_SECONDS", "0.25"))
     if not 0 <= delay <= 10:
         raise ValueError("Invalid step delay")
@@ -186,7 +192,7 @@ def run():
         try:
             tickets = ready(db)
             for ticket in tickets:
-                advance(db, ticket, delay)
+                advance(db, ticket, delay, google=google)
             if not tickets:
                 time.sleep(0.08)
             backoff = 0.1

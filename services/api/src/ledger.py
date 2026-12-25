@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .contracts import InvalidOutput, validate
-from .db import Applied, Artifact, Dispatch, Event, Job, uid
+from .db import Applied, Artifact, Dispatch, DraftEdit, Event, Grant, Job, LiveJob, uid
 from .northwind import candidates
 from .protocol import Command, Input, Owner, Problem, Submit, conflict, unavailable
 from .verification import current, utc, verified_rows
@@ -38,6 +38,16 @@ def owned(session: Session, owner: Owner, job_id: str) -> Job:
     return job
 
 
+def live_controls(job):
+    return {
+        "queued": ["stop"],
+        "running": ["pause", "stop"],
+        "paused": ["resume", "stop"],
+        "partial": ["retry"],
+        "failed": ["retry"],
+    }.get(job.state, [])
+
+
 def snapshot(session: Session, job: Job):
     refs = [
         {
@@ -52,11 +62,12 @@ def snapshot(session: Session, job: Job):
             current(job).where(Artifact.expires > time.time()).order_by(Artifact.kind)
         )
     ]
+    live = session.get(LiveJob, job.id)
     choices = candidates(job) if job.state == "needs_input" else []
     return {
         **job.receipt(),
         "scenario": job.scenario,
-        "allowed_controls": CONTROLS.get(job.state, []),
+        "allowed_controls": live_controls(job) if live else CONTROLS.get(job.state, []),
         "meeting_id": job.meeting_id,
         "choices": choices,
         "artifacts": refs,
@@ -74,6 +85,21 @@ def get_artifact(session: Session, owner: Owner, artifact_id: str):
         verified_rows(session, job)
     except InvalidOutput:
         raise unavailable() from None
+    edit = session.get(DraftEdit, item.id) if item.kind == "draft" else None
+    if item.kind == "brief" and item.payload["draft"]:
+        draft = session.scalar(current(job).where(Artifact.kind == "draft"))
+        edited = session.get(DraftEdit, draft.id)
+        if edited:
+            return {
+                **item.payload,
+                "draft": {
+                    **item.payload["draft"],
+                    "subject": edited.subject,
+                    "body": edited.body,
+                },
+            }
+    if edit:
+        return {**item.payload, "subject": edit.subject, "body": edit.body}
     return item.payload
 
 
@@ -118,6 +144,17 @@ def submit(session: Session, owner: Owner, body: Submit, limit: int):
             raise conflict()
         return job.receipt()
     check_capacity(session, owner.user_id, limit)
+    calendar = None
+    if body.connection == "google":
+        if body.scenario != "standard":
+            raise Problem(422, "Synthetic scenario requested with Google.", "Use standard.")
+        calendar = session.scalar(
+            select(Grant).filter_by(
+                user_id=owner.user_id, workspace_id=owner.workspace_id, service="calendar"
+            )
+        )
+        if not calendar or not calendar.encrypted_refresh:
+            raise Problem(409, "Calendar permission required.", "Connect Google Calendar.")
     job = Job(
         id=uid(),
         user_id=owner.user_id,
@@ -128,7 +165,10 @@ def submit(session: Session, owner: Owner, body: Submit, limit: int):
     )
     session.add(job)
     session.flush()
-    session.add(Dispatch(job_id=job.id, revision=job.version, step="search", due=time.time()))
+    if calendar:
+        session.add(LiveJob(job_id=job.id, account=calendar.account))
+    step = "live_calendar" if calendar else "search"
+    session.add(Dispatch(job_id=job.id, revision=job.version, step=step, due=time.time()))
     emit(session, job, "queued", "request", "job.queued")
     return job.receipt()
 
@@ -152,13 +192,55 @@ def apply(session: Session, job: Job, body: Command, limit: int):
             raise conflict()
         return validate("Job", previous.receipt)
     action = body.command
-    if body.expected_version != job.version or action not in CONTROLS.get(job.state, []):
+    live = session.get(LiveJob, job.id)
+    controls = live_controls(job) if live else CONTROLS.get(job.state, [])
+    calendar_only = bool(live and job.state == "partial" and action == "calendar_only")
+    if body.expected_version != job.version or not (calendar_only or action in controls):
         raise conflict()
     if job.state not in ACTIVE:
         check_capacity(session, job.user_id, limit)
 
     pending = session.get(Dispatch, job.id)
-    if action == "change":
+    if live:
+        live.lease = None
+    if calendar_only or (live and action == "retry"):
+        if not calendar_only:
+            calendar = session.scalar(
+                select(Grant).filter_by(
+                    user_id=job.user_id,
+                    workspace_id=job.workspace_id,
+                    service="calendar",
+                    account=live.account,
+                )
+            )
+            if not calendar or not calendar.encrypted_refresh:
+                raise Problem(
+                    409, "Calendar permission required.", "Reconnect the original account."
+                )
+            if calendar.authorization_id != live.calendar_authorization:
+                live.meeting = None
+                job.meeting_id = job.matched_at = None
+        if not calendar_only and live.meeting:
+            grant = session.scalar(
+                select(Grant).filter_by(
+                    user_id=job.user_id,
+                    workspace_id=job.workspace_id,
+                    service="gmail",
+                    account=live.account,
+                )
+            )
+            if not grant or not grant.encrypted_refresh:
+                raise Problem(409, "Gmail permission required.", "Reconnect the original account.")
+        live.calendar_only = calendar_only
+        live.mail, live.mail_gap = None, None
+        job.version += 1
+        job.state = "queued"
+        step = "live_gmail" if live.meeting else "live_calendar"
+        session.add(Dispatch(job_id=job.id, revision=job.version, step=step, due=time.time()))
+        emit(
+            session, job, "queued", "request", "job.calendar_only" if calendar_only else "job.retry"
+        )
+    elif action == "change":
         if body.meeting_id not in ("northwind", "alpine"):
             raise Problem(422, "Unknown redirect target.", "Select northwind or alpine.")
         redirect(session, job, body.meeting_id)

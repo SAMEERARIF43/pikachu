@@ -18,8 +18,10 @@ from starlette.exceptions import HTTPException
 
 from .contracts import InvalidOutput, validate
 from .db import Database, Event, Job, uid
+from .google import GoogleConfig, GoogleReader
 from .ledger import apply, get_artifact, owned, snapshot, submit
 from .protocol import Command, Owner, Problem, Submit
+from .workspace import digest, unconfigured, workspace_routes
 
 LOCAL_ORIGINS = [
     "http://127.0.0.1:1420",
@@ -106,6 +108,7 @@ def create_app(
     *,
     sessions: dict[str, tuple[str, str]] | None = None,
     active_limit: int = 20,
+    google: GoogleReader | None = None,
 ):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     db = Database(database_url)
@@ -114,6 +117,10 @@ def create_app(
         token: Owner(*pair)
         for token, pair in (load_sessions() if sessions is None else sessions).items()
     }
+
+    config = GoogleConfig.from_env() if google is None else None
+    google = google or (GoogleReader(config) if config else None)
+    session_owners = {digest(token): owner for token, owner in accounts.items()}
 
     def error(request: Request, problem: Problem):
         headers = {"WWW-Authenticate": "Bearer"} if problem.status == 401 else {}
@@ -134,12 +141,18 @@ def create_app(
         request.state.request_id = uid()
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
         owner = accounts.get(token) if scheme.lower() == "bearer" and token else None
-        if not owner:
+        is_callback = (
+            request.method == "GET"
+            and request.url.path == "/v1/connections/callback"
+            and not request.headers.get("authorization")
+        )
+        if not owner and not is_callback:
             response = error(
                 request, Problem(401, "Session required.", "Provide a valid bearer token.")
             )
         else:
             request.state.owner = owner
+            request.state.session_digest = digest(token) if owner else None
             response = await call_next(request)
         response.headers["X-Request-ID"] = request.state.request_id
         response.headers["Cache-Control"] = "no-store"
@@ -148,7 +161,7 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=LOCAL_ORIGINS,
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "Last-Event-ID"],
         expose_headers=["X-Request-ID", "Retry-After"],
     )
@@ -171,6 +184,8 @@ def create_app(
 
     @app.post("/v1/jobs", status_code=202)
     def create(request: Request, body: Submit):
+        if body.connection == "google" and google is None:
+            raise unconfigured()
         with db.write() as session:
             return submit(session, request.state.owner, body, active_limit)
 
@@ -223,4 +238,5 @@ def create_app(
         with db.read() as session:
             return get_artifact(session, request.state.owner, artifact_id)
 
+    workspace_routes(app, db, google, session_owners)
     return app

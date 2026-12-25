@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .contracts import FIXTURES, InvalidOutput, validate
-from .db import Artifact, Job, uid
+from .db import Artifact, Job, LiveJob, uid
 from .northwind import add_facts, meeting
 from .protocol import unavailable
 
@@ -110,7 +110,14 @@ def verified_rows(session: Session, job: Job):
     if "brief" not in by_kind:
         raise InvalidOutput("Missing brief")
     brief = by_kind["brief"]
-    verify(job, brief.payload, brief.id)
+    live = session.get(LiveJob, job.id)
+    if live:
+        from .live import live_brief
+
+        if brief.payload != live_brief(job, live, brief.id, brief.payload["retrieved_at_utc"]):
+            raise InvalidOutput("Unverified live output")
+    else:
+        verify(job, brief.payload, brief.id)
     draft = brief.payload["draft"]
     if set(by_kind) != ({"brief", "draft"} if draft else {"brief"}):
         raise InvalidOutput("Missing or unexpected artifact")
@@ -119,10 +126,15 @@ def verified_rows(session: Session, job: Job):
     return rows
 
 
-def publish(session: Session, job: Job):
+def publish(session: Session, job: Job, *, live=None):
     brief_id = uid()
-    brief = compose(job, brief_id, utc())
-    verify(job, brief, brief_id)
+    if live:
+        from .live import live_brief
+
+        brief = live_brief(job, live, brief_id, utc())
+    else:
+        brief = compose(job, brief_id, utc())
+        verify(job, brief, brief_id)
     expires = time.time() + 30 * 86400
     for kind, artifact_id, payload in (
         ("brief", brief_id, brief),
