@@ -12,7 +12,9 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Validate settings.json
         run: python3 -m json.tool .gemini/settings.json > /dev/null
       - name: Lint hook scripts
@@ -24,5 +26,8 @@ jobs:
       - name: Every skill has a SKILL.md with name and description
         run: |
           for d in .agents/skills/*/; do
-            grep -q '^name:' "$d/SKILL.md" && grep -q '^description:' "$d/SKILL.md" || { echo "Bad skill: $d"; exit 1; }
+            if ! grep -q '^name:' "$d/SKILL.md" || ! grep -q '^description:' "$d/SKILL.md"; then
+              echo "Bad skill: $d"
+              exit 1
+            fi
           done
