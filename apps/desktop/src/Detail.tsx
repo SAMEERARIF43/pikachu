@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { apiNotice } from './api'
+import { useEffect, useRef, useState } from 'react'
 import {
   CalendarDays,
   Check,
@@ -34,7 +35,7 @@ function schedule(m: Meeting) {
   })
 }
 
-function Evidence({ brief }: { brief: MeetingBrief }) {
+function Evidence({ brief, live }: { brief: MeetingBrief; live: boolean }) {
   const [open, expand] = useState(false)
   return (
     <section className="inspector">
@@ -57,7 +58,10 @@ function Evidence({ brief }: { brief: MeetingBrief }) {
                 dateStyle: 'medium',
               })}
             </small>
-            <small>Sample account · {source.account}</small>
+            <small>
+              {live ? 'Google account' : 'Sample account'} · {source.account}
+            </small>
+            {live && <small>Provider homepage · {source.locator}</small>}
           </article>
         ))}
       </div>
@@ -69,13 +73,40 @@ function Draft({ task, initial, runner }: { task: Task; initial: PrivateDraft; r
   const [draft, set] = useState(task.edit ?? initial)
   const [notice, say] = useState('')
   const [discard, confirm] = useState(false)
+  const [busy, lock] = useState(false)
+  const saveRequest = useRef<AbortController | null>(null)
+  const live = task.remote?.live && runner instanceof ApiRunner
+  useEffect(() => () => saveRequest.current?.abort(), [])
   function edit(value: PrivateDraft) {
     task.edit = value
     set(value)
     say('')
   }
   const dirty = draft.subject !== initial.subject || draft.body !== initial.body
-  function save(remove = false) {
+  async function save(remove = false) {
+    if (saveRequest.current) return
+    if (live && runner instanceof ApiRunner) {
+      if (remove) {
+        delete task.edit
+        set(initial)
+        confirm(false)
+        say('Unsaved edits discarded.')
+        return
+      }
+      const controller = new AbortController()
+      saveRequest.current = controller
+      lock(true)
+      try {
+        await runner.saveLiveDraft(task, draft.subject, draft.body, controller.signal)
+        if (!controller.signal.aborted) say('Saved privately and confirmed on the server.')
+      } catch (error) {
+        if (!controller.signal.aborted) say(apiNotice(error, 'Draft save could not be confirmed.'))
+      } finally {
+        saveRequest.current = null
+        if (!controller.signal.aborted) lock(false)
+      }
+      return
+    }
     try {
       runner.save(task, remove ? null : draft)
       say('Saved privately for this session.')
@@ -97,12 +128,17 @@ function Draft({ task, initial, runner }: { task: Task; initial: PrivateDraft; r
         <LockKeyhole />
         Private draft — Nothing sent
       </h3>
-      <small>Edits are session-local. They are not saved to the server.</small>
+      <small>
+        {live
+          ? 'Save privately stores this draft on the workspace API.'
+          : 'Edits are session-local. They are not saved to the server.'}
+      </small>
       <p>To {draft.recipient}</p>
       <label>
         Subject
         <input
           value={draft.subject}
+          disabled={busy}
           onChange={(e) => {
             edit({ ...draft, subject: e.target.value })
           }}
@@ -112,6 +148,7 @@ function Draft({ task, initial, runner }: { task: Task; initial: PrivateDraft; r
         Message
         <textarea
           value={draft.body}
+          disabled={busy}
           rows={3}
           onChange={(e) => {
             edit({ ...draft, body: e.target.value })
@@ -123,13 +160,13 @@ function Draft({ task, initial, runner }: { task: Task; initial: PrivateDraft; r
           <Copy />
           Copy
         </button>
-        <button onClick={() => confirm(!discard)}>
+        <button disabled={busy || (live && !dirty)} onClick={() => confirm(!discard)}>
           <Trash2 />
           Discard
         </button>
         <button
           className="primary"
-          disabled={!draft.subject.trim() || !draft.body.trim()}
+          disabled={busy || !draft.subject.trim() || !draft.body.trim()}
           onClick={() => save()}
         >
           <Save />
@@ -138,13 +175,18 @@ function Draft({ task, initial, runner }: { task: Task; initial: PrivateDraft; r
       </div>
       {discard && (
         <div className="buttons">
-          Discard this draft?
+          {live ? 'Discard unsaved changes?' : 'Discard this draft?'}
           <button onClick={() => save(true)}>Yes, discard</button>
           <button onClick={() => confirm(false)}>Keep editing</button>
         </div>
       )}
       <small role="status">
-        {notice || (dirty ? 'Unsaved edits' : 'Saved privately for this session.')}
+        {notice ||
+          (dirty
+            ? 'Unsaved edits'
+            : live
+              ? 'Private draft on the workspace API.'
+              : 'Saved privately for this session.')}
       </small>
     </section>
   )
@@ -186,20 +228,33 @@ function Result({ task, runner }: { task: Task; runner: SampleRunner }) {
         {!task.remote && task.events.some((e) => e.display_key === 'job.calendar') && (
           <p>Only the narrower calendar request was completed. Email remains unverified.</p>
         )}
-        <p>{b.missing_context.join(' ') || 'No gaps in the selected sample sources.'}</p>
+        <p>
+          {b.missing_context.join(' ') ||
+            (task.remote?.live
+              ? 'Metadata only. Email bodies and event descriptions were not used.'
+              : 'No gaps in the selected sample sources.')}
+        </p>
         {task.remote &&
           runner instanceof ApiRunner &&
           task.job.state === 'partial' &&
-          task.sample === 'revoked-gmail' &&
+          (task.sample === 'revoked-gmail' || task.remote.live) &&
           !task.remote.pending &&
           (task.remote.calendarOnly ? (
-            <p role="status">Calendar only accepted on this device. The result remains partial.</p>
+            <p role="status">
+              {task.remote.live
+                ? 'Calendar only accepted by the server. The result remains partial.'
+                : 'Calendar only accepted on this device. The result remains partial.'}
+            </p>
+          ) : task.remote.live && !runner.live ? (
+            <p>Select Live Google Workspace to continue this job.</p>
           ) : (
             <>
               <Consent
                 api={runner.workspace}
                 recovery={{
-                  account: task.inputs.account,
+                  account: task.remote.live
+                    ? b.evidence.find((source) => source.kind === 'calendar')!.account
+                    : task.inputs.account,
                   job: task.job.job_id,
                   retry: (authorization) => runner.retryGmail(task, authorization),
                 }}
@@ -215,7 +270,7 @@ function Result({ task, runner }: { task: Task; runner: SampleRunner }) {
           </div>
         )}
       </section>
-      <Evidence brief={b} />
+      <Evidence brief={b} live={!!task.remote?.live} />
       {b.draft && <Draft task={task} runner={runner} initial={b.draft} />}
       {task.discarded && <p role="status">Draft discarded. Nothing sent.</p>}
     </>
@@ -227,7 +282,10 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
   const state = job.state
   const position = runner.position(task)
   const blocked = runner instanceof ApiRunner && runner.recoveryBlocked && !!task.remote
-  const emergencyStop = blocked && runner instanceof ApiRunner && task.remote?.submitted &&
+  const emergencyStop =
+    blocked &&
+    runner instanceof ApiRunner &&
+    task.remote?.submitted &&
     !['completed', 'failed', 'partial', 'stopped'].includes(state)
   return (
     <>
@@ -243,20 +301,25 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
               another action.
             </p>
           )}
-          {task.remote.error && !blocked && <button onClick={() => runner.sync(task)}>Retry connection</button>}
+          {task.remote.error && !blocked && (
+            <button onClick={() => runner.sync(task)}>Retry connection</button>
+          )}
           {blocked && !task.remote.submitted && (
             <p role="alert">
-              The server job is not confirmed. It may still be running. Contact support to locate and stop it.
+              The server job is not confirmed. It may still be running. Contact support to locate and
+              stop it.
             </p>
           )}
-          {blocked && task.remote.pending?.command === 'stop' && task.remote.error &&
+          {blocked &&
+            task.remote.pending?.command === 'stop' &&
+            task.remote.error &&
             !runner.emergencyStopPending(task) && (
-            <p role="alert">Stop is not confirmed. Try again while this window remains open.</p>
-          )}
+              <p role="alert">Stop is not confirmed. Try again while this window remains open.</p>
+            )}
           {!blocked && !task.remote.pending && (
             <div className="buttons">
               {task.remote.controls.includes('retry') &&
-                !(state === 'partial' && task.sample === 'revoked-gmail') && (
+                !(state === 'partial' && (task.sample === 'revoked-gmail' || task.remote.live)) && (
                   <button onClick={() => runner.send(task, 'retry')}>Retry job</button>
                 )}
               {task.remote.controls.includes('change') &&
@@ -342,7 +405,8 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
             Resume
           </button>
         )}
-        {!blocked && !task.remote?.pending &&
+        {!blocked &&
+          !task.remote?.pending &&
           ['queued', 'sending', 'needs_input', 'running', 'paused'].includes(state) && (
             <button onClick={() => runner.stop(task)}>
               <Square />

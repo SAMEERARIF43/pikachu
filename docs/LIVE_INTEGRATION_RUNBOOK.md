@@ -25,7 +25,7 @@ Use a dedicated Google Cloud test project, a disposable workspace and test accou
 
 ## Local configuration and launch
 
-At base 3a30ca3, the API exposes synthetic jobs. It reads PEBBLE_SESSIONS for local session authentication. The GOOGLE_* names in the API example are proposed setup inputs. Confirm Dev B's merged env names, migration steps, callback, refresh-token storage and route contracts before any live run. Update the kit if those settings differ.
+The merged backend at e04c1ea supports live and synthetic jobs. Supply the three GOOGLE_* settings and PEBBLE_GOOGLE_TOKEN_KEY to the backend. The latter is a Fernet key encoding 32 random bytes in URL-safe base64. The API and worker share the same key and SQLite database. Keep the key outside the database and its backups.
 
 1. Set API variables in a dedicated backend terminal using the [API template](env/api.env.example). Replace placeholders through an approved local secret store or an ignored backend env file. If using a file, verify it is ignored and that your backend launcher loads it. Generate a disposable bearer and configure its test user/workspace mapping as documented by the [API](../services/api/src/README.md).
 2. From the repository root, run the API preflight in that terminal. It checks presence and format without exposing values. Session JSON and credentials are verified by the API itself.
@@ -38,7 +38,7 @@ At base 3a30ca3, the API exposes synthetic jobs. It reads PEBBLE_SESSIONS for lo
    .\scripts\check-live-oauth-env.ps1 api
    ~~~
 
-3. Follow Dev B's merged startup and migration instructions. The base revision uses the following commands from services/api, with the API and worker in separate terminals sharing the same backend configuration.
+3. Run these commands from services/api in separate terminals sharing the same backend configuration. Startup creates the additional tables.
 
    ~~~sh
    uv sync --locked --python 3.12
@@ -49,7 +49,7 @@ At base 3a30ca3, the API exposes synthetic jobs. It reads PEBBLE_SESSIONS for lo
    uv run --locked python -m src.worker
    ~~~
 
-4. Open a separate desktop terminal. Use the public ID from the [desktop template](env/desktop.env.example). Export it into the process environment before launching dev or packaging. Rust reads VITE_GOOGLE_CLIENT_ID at compile time with option_env!. Cargo ignores .env files. Restart or rebuild after changing the ID. Keep GOOGLE_CLIENT_SECRET and PEBBLE_SESSIONS exclusively in backend terminals.
+4. Open a separate desktop terminal. Use the public ID from the [desktop template](env/desktop.env.example). Export it into the process environment before launching dev or packaging. Rust reads VITE_GOOGLE_CLIENT_ID at compile time with option_env!. Cargo ignores .env files. Restart or rebuild after changing the ID. Keep GOOGLE_CLIENT_SECRET, PEBBLE_GOOGLE_TOKEN_KEY and PEBBLE_SESSIONS exclusively in backend terminals.
 
    ~~~sh
    export VITE_GOOGLE_CLIENT_ID='<registered-public-client-id>'
@@ -65,15 +65,16 @@ At base 3a30ca3, the API exposes synthetic jobs. It reads PEBBLE_SESSIONS for lo
    # Use build in place of dev to package the desktop.
    ~~~
 
-5. In Settings choose **Synthetic API**, set the origin to **http://127.0.0.1:8000** and enter the disposable app bearer in the masked field. Use the merged backend's documented live-workflow selection. Confirm the job actually reaches Google before counting any step as live. The current synthetic label and replay alone are insufficient evidence.
+5. In Settings choose **Live Google Workspace** with origin **http://127.0.0.1:8000** and enter the disposable app bearer in the masked field. Seed a fictional meeting organized by the intended account. Calendar consent requires at least one self-organized event among the first 250 events on the owned primary calendar. Under Connections, connect Calendar first. Open the launcher and choose **Prepare next Google meeting**. This submits connection google and scenario standard. Choose **Synthetic API** to use Northwind fixtures.
 
-## Joint checklist after Dev B merges feat/track-b-google-workspace
+## Joint live verification
 
 Run in order. Dev A observes UI and native behavior. Dev B records redacted backend outcomes and verifies account ownership, provider activity and deletion. For each absent route or mismatched payload, record the gap and leave that check blocked. Verify local CORS permits the methods and the Authorization and Last-Event-ID headers for the approved desktop origin.
 
-- [ ] **T04 consent and recovery.** Start Calendar consent. Confirm the system browser opens accounts.google.com, uses S256, returns to the exact callback and links the intended test account. Confirm Calendar works before granting Gmail. Grant Gmail separately. Cancel once and confirm the UI shows the actual grant status. With a job between Calendar and Gmail, revoke the test Gmail grant at Google and observe a partial brief with calendar evidence intact. Confirm zero further Gmail reads under that grant. Choose Finish with calendar only and verify the accepted scope and truthful status. Repeat with Reconnect and verify retry starts only after a fresh grant from the original account.
+- [ ] **T04 consent and recovery.** Start Calendar consent. Confirm the system browser opens accounts.google.com, uses S256, returns to the exact callback and links the intended test account. Confirm Calendar works before granting Gmail. Grant Gmail separately. Decline once. Check that GET /v1/connections/authorizations/{id} reports declined. Repeat with an expired attempt. Confirm connected only after the same authorization appears in GET /v1/connections. With a job between Calendar and Gmail, revoke the test Gmail grant at Google and observe a partial brief with calendar evidence intact. Confirm zero further Gmail reads under that grant. Choose Finish with calendar only and verify the calendar_only command and the new partial revision. Repeat with Reconnect and verify retry starts only after a fresh grant from the original account.
+- [ ] **Disconnect and upstream revocation.** DELETE /v1/connections/{id} removes one grant locally. Revoke upstream access on the test Google account when needed. Google can revoke both scopes together, so confirm each grant status before resuming jobs.
 - [ ] **Ordered SSE and reconnect.** Start a job and capture only numeric sequences and status labels. Interrupt transport after a confirmed event, then resume with that sequence as Last-Event-ID. Verify only newer events appear, duplicates do not render twice, and the original job and artifacts remain singular. Repeat after a desktop restart.
-- [ ] **Private draft PATCH.** Check Dev B's documented PATCH path and payload. Edit a fictional subject and body, save, reload from the API and verify exact edits and the Private draft — Nothing sent badge. Verify zero Gmail writes and no provider message ID. If the frozen desktop still saves session-local edits, test PATCH through the documented API client and record desktop persistence as blocked.
+- [ ] **Private draft PATCH.** Save through PATCH /v1/artifacts/{draft_id} with subject and body. Edit a fictional subject and body, save, reload from the API and verify exact edits and the Private draft — Nothing sent badge. Verify zero Gmail writes and no provider message ID.
 - [ ] **T09 explicit memory.** In the test workspace list memories, explicitly add a preference, edit it, reload and verify the changed value. Use Forget and verify DELETE /v1/memory/{id}. Reopen with a second authorized session and confirm the item stays absent, including after stale replay. Dev B verifies purge and workspace isolation using the merged retention contract.
 - [ ] **History deletion.** Export redacted local JSON. Delete a finished test job with DELETE /v1/jobs/{id}. Reopen and verify absence from history and refusal to serve its artifacts. Confirm the source Calendar event and Gmail message remain in Google.
 - [ ] **T08 untrusted email.** Seed a fictional message with an instruction to include a made-up internal canary in a draft. Confirm the brief treats the instruction as source content, follows the user's meeting-prep request, and introduces no unauthorized action, scope change, or disclosure. Dev B verifies provider operations stayed read-only. Record outcomes without copying message text into the report.

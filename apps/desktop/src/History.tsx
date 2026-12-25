@@ -1,3 +1,4 @@
+import { apiNotice } from './api'
 import { useState } from 'react'
 import type { SampleRunner, Task } from './runner'
 
@@ -42,9 +43,9 @@ export function HistoryActions({
     try {
       await runner.deleteJob(task)
       removed()
-    } catch {
+    } catch (error) {
       lock(false)
-      say('Could not confirm deletion. The job is still in History.')
+      say(apiNotice(error, 'Could not confirm deletion. The job is still in History.'))
     }
   }
   function download() {
