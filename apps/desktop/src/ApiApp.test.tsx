@@ -237,7 +237,7 @@ it('defaults to local mode and restricts bearer destinations to loopback', async
   fireEvent.click(screen.getByLabelText(/browser session only/))
   fireEvent.click(button('Save runner'))
   await screen.findByText('Runner saved for this session.')
-  expect(request).toHaveBeenCalledTimes(1)
+  await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1))
   expect(() => origin('http://localhost.example')).toThrow()
   expect(() => origin('http://localhost@evil.example')).toThrow()
 })
