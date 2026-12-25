@@ -30,7 +30,11 @@ fn dismiss(app: AppHandle) {
 fn clamp(pet: &WebviewWindow, dx: i32, dy: i32) -> tauri::Result<()> {
     let position = pet.outer_position()?;
     let size = pet.outer_size()?;
-    let Some(monitor) = pet.current_monitor()?.or(pet.primary_monitor()?) else {
+    let monitor = match pet.current_monitor()? {
+        Some(current) => Some(current),
+        None => pet.primary_monitor()?,
+    };
+    let Some(monitor) = monitor else {
         return Ok(());
     };
     let area = monitor.work_area();

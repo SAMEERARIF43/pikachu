@@ -43,15 +43,18 @@ export function RunnerSettings({ config, apply }: { config: Config; apply: (v: C
     say('')
     try {
       const value = await vault(origin(base), action)
-      if (action === 'load' && !value) throw Error('Missing credential')
       secret(value ?? '')
       persist(false)
+      if (action === 'load' && value === null) {
+        say('No saved token for this API origin.')
+        return
+      }
       say(action === 'load'
         ? 'Loaded into memory. Save runner to use this credential.'
         : 'Saved credential removed. An active session continues until you switch to Local sample.')
     } catch {
       secret('')
-      say('Secure storage unavailable or credential missing. No changes confirmed.')
+      say('Secure storage unavailable. No changes confirmed.')
     } finally {
       setBusy(false)
     }
@@ -68,7 +71,12 @@ export function RunnerSettings({ config, apply }: { config: Config; apply: (v: C
         } catch {
           return say('Use http://127.0.0.1 or http://localhost with a local port.')
         }
+        if (enabled && /[\x00-\x1f\x7f]/.test(token))
+          return say('Bearer tokens cannot contain control characters.')
         if (enabled && !token.trim()) return say('Enter a bearer token.')
+        // JavaScript length counts UTF-16 code units, matching the native vault limit.
+        if (enabled && isTauri() && remember && token.trim().length > 1200)
+          return say('Saved tokens cannot exceed 1,200 UTF-16 code units.')
         if (enabled && !isTauri() && !session) return say('Confirm session-only use first.')
         if (busy) return
         setBusy(true)

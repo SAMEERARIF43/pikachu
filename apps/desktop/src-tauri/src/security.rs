@@ -13,6 +13,14 @@ fn local_origin(base: &str) -> bool {
         && url.origin().ascii_serialization() == base
 }
 
+// Windows stores a UTF-16 blob. Leave headroom below the 2,560-byte limit.
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+fn valid_token(value: &str) -> bool {
+    !value.trim().is_empty()
+        && !value.bytes().any(|b| b.is_ascii_control())
+        && value.encode_utf16().count() <= 1200
+}
+
 // Never accept a caller-selected vault service or filesystem path. Unsupported
 // targets do not link keyring's mock backend.
 #[tauri::command]
@@ -29,11 +37,15 @@ pub fn credential(
     {
         let entry = keyring::Entry::new("app.pebble.desktop.api", &base).map_err(|_| DENIED)?;
         match (operation.as_str(), token) {
-            ("save", Some(value)) if !value.trim().is_empty() && value.len() <= 2048 => {
+            ("save", Some(value)) if valid_token(&value) => {
                 entry.set_password(&value).map_err(|_| DENIED)?;
                 Ok(None)
             }
-            ("load", None) => entry.get_password().map(Some).map_err(|_| DENIED.into()),
+            ("load", None) => match entry.get_password() {
+                Ok(value) => Ok(Some(value)),
+                Err(keyring::Error::NoEntry) => Ok(None),
+                Err(_) => Err(DENIED.into()),
+            },
             ("forget", None) => match entry.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => Ok(None),
                 Err(_) => Err(DENIED.into()),
@@ -94,7 +106,9 @@ pub fn open_google_consent(
         return Err(INVALID.into());
     }
     #[cfg(target_os = "macos")]
-    if std::process::Command::new("/usr/bin/open").arg(&url)
+    if std::process::Command::new("/usr/bin/open")
+        .arg("--")
+        .arg(&url)
         .status().is_ok_and(|status| status.success()) {
         return Ok(());
     }
@@ -108,6 +122,27 @@ pub fn open_google_consent(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_rejects_blank_values_and_ascii_controls() {
+        assert!(valid_token("sample-ABC_123.~/+="));
+        for blank in ["", "  ", "\u{2003}"] {
+            assert!(!valid_token(blank));
+        }
+        for byte in (0_u8..=31).chain(std::iter::once(127)) {
+            assert!(!valid_token(&format!("a{}b", char::from(byte))));
+        }
+    }
+
+    #[test]
+    fn token_limit_counts_utf16_code_units() {
+        assert!(valid_token(&"a".repeat(1200)));
+        assert!(!valid_token(&"a".repeat(1201)));
+        // A supplementary character occupies two UTF-16 code units.
+        let boundary = "\u{1F680}".repeat(600);
+        assert!(valid_token(&boundary));
+        assert!(!valid_token(&format!("{boundary}a")));
+    }
 
     #[test]
     fn only_exact_google_and_origin_bound_callbacks() {

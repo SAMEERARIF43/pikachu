@@ -9,9 +9,17 @@ API exercises fictional data; its results do not verify live Google access.
 
 ## Build and launch
 
+For Google consent, you **must export** `VITE_GOOGLE_CLIENT_ID` in the shell
+before running `npm run desktop` or `tauri build`. Cargo reads it at compile time
+through Rust's `option_env!("VITE_GOOGLE_CLIENT_ID")`. Cargo ignores `.env`
+files. A Vite-only value cannot enable native consent. Use the same public ID
+in both builds and rebuild after changing it. Never export a client secret here.
+
 From the repository root with Xcode command line tools, rustup and Node 24 installed, run the following.
 
 ```sh
+# For OAuth checks, substitute the registered public testing client ID.
+export VITE_GOOGLE_CLIENT_ID='your-client-id.apps.googleusercontent.com'
 uname -m
 sw_vers
 rustc -Vv
@@ -78,10 +86,10 @@ cargo check --target aarch64-apple-darwin
 cargo test --lib --target aarch64-apple-darwin
 ```
 
-2. In a disposable macOS profile, choose Synthetic API at http://127.0.0.1:8000. Enter a disposable bearer, leave storage unchecked and Save runner. Quit from the tray. Reopen, choose API, verify the field is empty and Load saved token cannot restore it.
+2. In a disposable macOS profile, choose Synthetic API at http://127.0.0.1:8000. Enter a disposable bearer, leave storage unchecked and Save runner. Quit from the tray. Reopen, choose API, choose Load saved token and verify the empty field and “No saved token for this API origin.” status. Expect no vault error or automatic sign-in.
 3. Enter the disposable bearer again, select secure storage and save. Verify the Keychain Access entry for app.pebble.desktop.api by its metadata only. Confirm the API works. Quit, reopen, choose API and use Load saved token then Save runner. Confirm the same job history. Change the port and confirm no credential loads. Restore the original origin. Test locked or denied Keychain access. A failed save must display an error and leave the runner unchanged. No plaintext fallback, token in exports or pet-window access is permitted.
-4. Select Forget saved token, switch to Local sample and save to end the in-memory session. Quit and reopen. Verify Load fails for that origin. Repeat the round-trip on Windows using Credential Manager for Windows sign-off.
-5. With a compatible test API, choose Connections. Check Calendar events read-only and Gmail read-only separately. Confirm the original account and requested scope. Verify the system browser opens accounts.google.com over HTTPS at /o/oauth2/v2/auth with S256, state and exact loopback callback. Do not capture the URL. Cancel once. Try a different account and confirm no pending job retries. Reconnect the original account, check connection, retry and disconnect each grant.
+4. Select Forget saved token, switch to Local sample and save to end the in-memory session. Quit and reopen. Verify Load returns the same no-token status for that origin. Repeat Forget and check that an absent entry is harmless. Deny vault access separately and confirm “Secure storage unavailable” appears only for a real vault error. Repeat the round-trip on Windows using Credential Manager for Windows sign-off.
+5. With a compatible test API, choose Connections. Check Calendar (`https://www.googleapis.com/auth/calendar.events.readonly`) and Gmail read-only separately. Confirm the original account and requested scope. Verify the system browser opens accounts.google.com over HTTPS at /o/oauth2/v2/auth with S256, state and exact loopback callback. Do not capture the URL. Cancel once. Try a different account and confirm no pending job retries. Reconnect the original account, check connection, retry and disconnect each grant.
 6. Run the negative URL tests. A lookalike host, extra callback path, different port, query or fragment, duplicate parameter, extra scope, missing state or plain PKCE must fail before launch. Confirm no general shell or webview OAuth access. The CSP permits IPC and configurable HTTP loopback ports. Google opens only in the external browser.
 
 ### VoiceOver and export

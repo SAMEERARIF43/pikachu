@@ -7,6 +7,26 @@ scripted simulations; they are not Google retrieval or AI-generated results.
 See the [service instructions](../../services/api/src/README.md) to run the API
 and worker and the [Apple silicon checklist](MACOS_QA.md) for native testing.
 
+## Google OAuth build configuration
+
+For native Google consent, you **must export** the public `VITE_GOOGLE_CLIENT_ID`
+in the shell **before** `npm run desktop` or `tauri build`. The Rust command reads
+`option_env!("VITE_GOOGLE_CLIENT_ID")` at Cargo compile time. Cargo ignores
+`.env` files, even when Vite reads them. Use the same public client ID for both
+builds, never a client secret. Restart development or rebuild the binary after
+changing the value. Without it, native consent fails closed. Local sample needs no ID.
+
+```sh
+# Replace the example with the registered public testing client ID.
+export VITE_GOOGLE_CLIENT_ID='your-client-id.apps.googleusercontent.com'
+npm run desktop
+# For packaging, run in a shell with the same export.
+npm run tauri -w @pikachu/desktop -- build
+```
+
+Calendar consent requests only `https://www.googleapis.com/auth/calendar.events.readonly`.
+Register the exact loopback API origin followed by `/v1/connections/callback`.
+
 ## Prerequisites and checks
 
 Use the repository baseline of Node.js 24 and npm 11. From the repository root,
@@ -57,11 +77,13 @@ infer a native pass from the frontend checks.
   history-deletion flows need a compatible authorized backend and end-to-end
   testing. `/v1/memory` in the desktop needs agreement with the PRD's
   `/v1/memories` interface.
-- A native Keychain command currently fails closed. A synthetic token stays in
-  memory for the session and must be re-entered after reload. Do not enter real
-  Google credentials into the synthetic runner. Provider consent, live result
-  verification and secure credential persistence are not established by the
-  current synthetic workflow.
+- Tokens stay in memory by default. On macOS and Windows, opt into Keychain
+  or Credential Manager, then use **Load saved token** and **Save runner** after
+  restarting. A missing entry clears the input without signing in. Locked or
+  inaccessible storage produces an error with no plaintext fallback. Saving
+  rejects blank values, ASCII controls and tokens over 1,200 UTF-16 code units.
+  Use only disposable tokens with the synthetic runner. Test native persistence
+  separately on each target.
 - Pet appearance preferences are stored locally. Synthetic task metadata,
   request keys and replay cursors are persisted for recovery. Private edits are
   session-local. Verify interruption and duplicate prevention with the actual
