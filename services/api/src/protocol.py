@@ -46,7 +46,7 @@ class Submit(Input):
     scenario: Scenario = "standard"
     intent: Literal["meeting_brief"] = "meeting_brief"
     text: str | None = Field(default=None, min_length=1, max_length=2000)
-    connection: Literal["northwind"] | None = None
+    connection: Literal["northwind", "google"] | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -65,7 +65,7 @@ class Submit(Input):
 class Command(Input):
     command_key: Key
     expected_version: int = Field(ge=1, le=9007199254740991)
-    command: Literal["pause", "resume", "stop", "clarify", "change", "retry"]
+    command: Literal["pause", "resume", "stop", "clarify", "change", "retry", "calendar_only"]
     meeting_id: Literal["northwind", "alpine", "alpine-tuesday"] | None = None
 
     @model_validator(mode="after")

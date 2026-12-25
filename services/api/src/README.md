@@ -77,3 +77,93 @@ uv run --locked ruff format --check src tests
 ```
 
 The tests use disposable SQLite files, actual loopback HTTP connections and worker subprocesses. T05 force-kills a worker after observing a live event, restarts both service components, and compares resumed and complete event streams.
+
+## Google Workspace
+
+Use disposable Google Testing accounts and a dedicated SQLite database. Stop
+the API and worker before updating dependencies. Startup creates the additional
+consent, grant, memory, live checkpoint and draft-edit tables alongside the
+existing schema. Both processes must use the same database and token key.
+
+| Backend variable | Value |
+| --- | --- |
+| PEBBLE_SESSIONS | Existing JSON map of disposable bearers to user and workspace pairs. Required by the API. |
+| PEBBLE_DATABASE_URL | Optional database URL. Defaults to the existing local pebble.sqlite3. |
+| PEBBLE_STEP_SECONDS | Optional worker checkpoint delay, default 0.25 seconds. |
+| GOOGLE_CLIENT_ID | Public Google web client ID. Export the same public ID as VITE_GOOGLE_CLIENT_ID before building the desktop. |
+| GOOGLE_CLIENT_SECRET | Google client secret, stored and loaded only in the backend environment. |
+| GOOGLE_REDIRECT_URI | Exactly http://127.0.0.1:8000/v1/connections/callback. |
+| PEBBLE_GOOGLE_TOKEN_KEY | Backend-only Fernet key, 32 random bytes encoded as URL-safe base64. Generate with Fernet.generate_key() and provision through a local secret manager. |
+
+Set all four Google variables to use live mode. Missing or invalid Google
+settings close the live submission and consent routes with 503. The API does
+not source env files. Keep the Fernet key outside the SQLite file and its
+backups. Reconnect Google grants when replacing the key. Run the following
+from services/api in separate configured backend terminals.
+
+~~~sh
+uv sync --locked --python 3.12
+uv run --locked uvicorn src.api:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log
+~~~
+
+~~~sh
+uv run --locked python -m src.worker
+~~~
+
+Keep access logs disabled on the callback listener because the browser sends
+the code and state in its query. The provider HTTP client suppresses Google
+request URL summaries. Calendar consent uses only
+https://www.googleapis.com/auth/calendar.events.readonly, and Gmail consent
+uses only https://www.googleapis.com/auth/gmail.readonly.
+
+Calendar account verification requires at least one self-organized event among
+the first 250 events on the owned primary calendar. Seed a fictional meeting
+organized by the test account before consent. An empty calendar or absent
+identity evidence fails closed. Gmail verifies the account via its profile.
+A mismatch leaves existing grants unchanged. In Google Console, register the
+exact callback on the web client and list the Google account as a test user.
+
+### Routes
+
+The application routes require a bearer from PEBBLE_SESSIONS and scope data
+to the user and workspace. The browser callback uses the state issued to the
+initiating bearer, expires after ten minutes and consumes the state once.
+Approved desktop origins may preflight GET, POST, PATCH, DELETE and OPTIONS
+with Authorization, Content-Type and Last-Event-ID.
+
+| Route | Payload and result |
+| --- | --- |
+| GET /v1/connections | Returns items with id, service, account, authorization_id and status. A worker detecting grant revocation marks the grant revoked. |
+| POST /v1/connections | Accepts service, account, exact scope and optional job_id for Gmail reconnect. Returns authorization_id and authorization_url. |
+| GET /v1/connections/callback | Accepts state and code or error from Google. Returns a plain-text result and stores encrypted refresh credentials on success. Decline preserves existing access. |
+| GET /v1/connections/authorizations/{id} | Returns status for the initiating session. Handles pending, exchanging, connected, declined, failed, expired and superseded. |
+| DELETE /v1/connections/{id} | Removes the local grant and invalidates its pending attempts. Returns 204. To revoke upstream, remove the app's access in the Google account. Google can revoke multiple scopes together. |
+| POST /v1/jobs | Supply request_key and connection set to google for live work. A Calendar grant is required. Live jobs use scenario standard. The omitted connection and northwind remain synthetic. |
+| POST /v1/jobs/{id}/commands | Uses the existing command payload. For a live partial job the API also accepts command calendar_only with command_key and expected_version. This keeps Calendar evidence and a partial status in a new revision. For Gmail retry after revocation, consent again as the original account. |
+| GET /v1/jobs/{id}/events | Streams ordered numeric IDs. Last-Event-ID replays only newer events. Worker results are fenced by revision, lease and grant. |
+| PATCH /v1/artifacts/{draft_id} | Edits subject and body only. Returns the private draft. GET overlays edits on the verified original in both the draft and its brief. No message_id or provider write. |
+| GET /v1/memory | Returns items with id, kind and value. |
+| POST /v1/memory | Accepts kind (preference or fact) and value. Returns the created item. |
+| PATCH /v1/memory/{id} | Accepts kind and value. Returns the edited item or 404 for an absent ID. |
+| DELETE /v1/memory/{id} | Hard-deletes the row and returns 204. Other sessions see the deletion. Memory never enters job replay. Old backups and WAL snapshots have separate retention. |
+| DELETE /v1/jobs/{id} | Hard-deletes a finished job and related records. Returns 204. Job, event and artifact reads then return 404. Stop active jobs before deleting. Google sources are untouched. |
+
+The worker uses a bounded seven-day Calendar lookup and Gmail metadata from
+up to five threads for the organizer in the prior 30 days. Artifacts use fixed
+text, validated addresses and structured timestamps. Event titles,
+descriptions, email bodies and snippets stay out of artifacts. The worker
+does not infer decisions or commitments from untrusted prose. Source locators
+lead to the Google Calendar and Gmail home pages. Missing or revoked Gmail
+access leaves the Calendar evidence in a partial brief. The worker rechecks
+grants before requests and discards invalidated results. It cannot recall a
+request already sent.
+
+### Differences from the integration runbook
+
+The env template predates PEBBLE_GOOGLE_TOKEN_KEY. The frozen desktop still
+submits synthetic jobs, verifies sources against fixtures, edits drafts
+locally and accepts Calendar-only locally. Use an authenticated API client
+to verify live job submission, calendar_only and PATCH. Live Gmail recovery
+has to use the actual account, rather than the frozen runner's fixture
+account. Use the authorization-status route to distinguish decline and
+expiry. No live Google credentials are needed by the offline test suite.
