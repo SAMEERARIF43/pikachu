@@ -9,6 +9,7 @@ from uuid import uuid4
 from sqlalchemy import JSON, ForeignKey, UniqueConstraint, create_engine, event, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
+from .audit import audit, request_deadline
 from .contracts import validate
 
 
@@ -123,11 +124,26 @@ class Database:
     @contextmanager
     def write(self, *, bootstrap=False):
         # No network, sleep or streaming while holding this transaction.
-        with Session(self.engine, expire_on_commit=False) as session, session.begin():
-            session.connection(execution_options={"ledger_write": True})
-            if not self.sqlite and not bootstrap:
-                session.execute(select(Writer).where(Writer.id == 1).with_for_update()).scalar_one()
-            yield session
+        with Session(self.engine, expire_on_commit=False) as session:
+
+            @event.listens_for(session, "after_soft_rollback")
+            def clear_uncommitted(sess, transaction):
+                sess.info["job_audit"] = [
+                    item for item in sess.info.get("job_audit", []) if item[0] is not transaction
+                ]
+
+            with session.begin():
+                session.connection(execution_options={"ledger_write": True})
+                if not self.sqlite and not bootstrap:
+                    session.execute(
+                        select(Writer).where(Writer.id == 1).with_for_update()
+                    ).scalar_one()
+                yield session
+                deadline = request_deadline.get()
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise TimeoutError
+            for _, fields in session.info.get("job_audit", []):
+                audit("job.state", **fields)
 
     def read(self):
         return Session(self.engine)
@@ -187,3 +203,18 @@ class LiveJob(Base):
     gmail_authorization: Mapped[str | None]
     calendar_only: Mapped[bool] = mapped_column(default=False)
     lease: Mapped[str | None]
+
+
+class Usage(Base):
+    __tablename__ = "pilot_daily_usage"
+    user_id: Mapped[str] = mapped_column(primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(primary_key=True)
+    day: Mapped[str] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(primary_key=True)
+    count: Mapped[int]
+
+
+class ArtifactReceipt(Base):
+    __tablename__ = "artifact_receipts"
+    artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id"), primary_key=True)
+    retrieved_at: Mapped[str]

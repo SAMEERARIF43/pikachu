@@ -1,5 +1,6 @@
 """Bounded Google OAuth and read-only data access, with injectable HTTP transport."""
 
+import asyncio
 import logging
 import os
 import re
@@ -8,6 +9,8 @@ from urllib.parse import quote
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
+
+from .limits import reserve_provider
 
 SCOPES = {
     "calendar": "https://www.googleapis.com/auth/calendar.events.readonly",
@@ -25,7 +28,8 @@ class ProviderLogFilter(logging.Filter):
     def filter(self, record):
         # httpx's request summary includes the full URL and query string.
         return not any(
-            host in record.getMessage() for host in ("googleapis.com", "accounts.google.com")
+            host in record.getMessage()
+            for host in ("googleapis.com", "accounts.google.com", "/v1/connections/callback")
         )
 
 
@@ -81,37 +85,58 @@ class GoogleReader:
         self.transport = transport
 
     def _call(self, url, *, params=None, access=None, form=None):
-        try:
-            with httpx.Client(
-                timeout=5, trust_env=False, follow_redirects=False, transport=self.transport
-            ) as client:
+        timeout = reserve_provider()
+
+        async def request():
+            async with (
+                asyncio.timeout(timeout),
+                httpx.AsyncClient(
+                    timeout=timeout,
+                    trust_env=False,
+                    follow_redirects=False,
+                    transport=self.transport,
+                ) as client,
+            ):
                 headers = {"Authorization": f"Bearer {access}"} if access else {}
-                if form is not None:
-                    response = client.post(url, data=form, headers=headers)
-                else:
-                    response = client.get(url, params=params, headers=headers)
-                if response.status_code == 401:
-                    raise GrantRevoked
-                if response.status_code == 403:
-                    error = response.json().get("error", {})
-                    if isinstance(error, dict) and any(
-                        isinstance(item, dict)
-                        and item.get("reason") in ("insufficientPermissions", "authError")
-                        for item in error.get("errors", [])
-                    ):
-                        raise GrantRevoked
-                if (
-                    url == TOKEN
-                    and response.status_code == 400
-                    and response.json().get("error") == "invalid_grant"
+                method = "POST" if form is not None else "GET"
+                async with client.stream(
+                    method, url, data=form, params=params, headers=headers
+                ) as response:
+                    content = bytearray()
+                    async for data in response.aiter_bytes():
+                        content.extend(data)
+                        if len(content) > 2 * 1024 * 1024:
+                            raise GoogleUnavailable
+                    return httpx.Response(
+                        response.status_code, content=bytes(content), request=response.request
+                    )
+
+        try:
+            response = asyncio.run(request())
+            if response.status_code == 401:
+                raise GrantRevoked
+            if response.status_code == 403:
+                error = response.json().get("error", {})
+                if isinstance(error, dict) and any(
+                    isinstance(item, dict)
+                    and item.get("reason") in ("insufficientPermissions", "authError")
+                    for item in error.get("errors", [])
                 ):
                     raise GrantRevoked
-                response.raise_for_status()
-                data = response.json()
-                if not isinstance(data, dict):
-                    raise GoogleUnavailable
-                return data
-        except (httpx.HTTPError, ValueError, AttributeError):
+            if (
+                url == TOKEN
+                and response.status_code == 400
+                and response.json().get("error") == "invalid_grant"
+            ):
+                raise GrantRevoked
+            response.raise_for_status()
+            data = response.json()
+            if not isinstance(data, dict):
+                raise GoogleUnavailable
+            return data
+        except (httpx.TimeoutException, TimeoutError):
+            raise TimeoutError from None
+        except (httpx.HTTPError, ValueError, AttributeError, TypeError):
             # Provider URLs, bodies and credentials must never reach logs or responses.
             raise GoogleUnavailable from None
 
@@ -216,12 +241,15 @@ class GoogleReader:
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", thread_id):
                 continue
             authorize()
-            yield self._call(
+            thread = self._call(
                 GMAIL + "/threads/" + quote(thread_id, safe=""),
                 access=access,
                 params={
                     "format": "metadata",
                     "metadataHeaders": "From",
-                    "fields": "messages(id,internalDate,payload(headers))",
+                    "fields": "id,messages(id,internalDate,payload(headers))",
                 },
             )
+            if thread.get("id") != thread_id:
+                raise GoogleUnavailable
+            yield thread

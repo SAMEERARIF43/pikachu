@@ -12,9 +12,11 @@ from fastapi.responses import PlainTextResponse
 from pydantic import Field
 from sqlalchemy import delete, select
 
+from .audit import audit
 from .db import (
     Applied,
     Artifact,
+    ArtifactReceipt,
     Consent,
     Dispatch,
     DraftEdit,
@@ -26,6 +28,7 @@ from .db import (
 )
 from .google import AUTH, CALLBACK, EMAIL, SCOPES, GoogleUnavailable
 from .ledger import ACTIVE, owned
+from .limits import bound, provider_budget, require_enabled
 from .protocol import Input, Key, Problem, conflict, unavailable
 from .verification import verified_rows
 
@@ -98,6 +101,7 @@ def workspace_routes(app: FastAPI, db, provider, session_owners):
 
     @app.post("/v1/connections", status_code=201)
     def begin(request: Request, body: Begin):
+        require_enabled(live=True)
         if not provider:
             raise unconfigured()
         if body.scope != SCOPES[body.service] or not EMAIL.fullmatch(body.account):
@@ -108,6 +112,7 @@ def workspace_routes(app: FastAPI, db, provider, session_owners):
         state = secrets.token_urlsafe(32)
         key = uid()
         with db.write() as session:
+            require_enabled(live=True)
             if body.job_id:
                 job = owned(session, owner, body.job_id)
                 live = session.get(LiveJob, job.id)
@@ -165,10 +170,12 @@ def workspace_routes(app: FastAPI, db, provider, session_owners):
             status = row.status
             if row.expires <= time.time() and status in ("pending", "exchanging"):
                 status = "expired"
+                audit("consent.expired", owner=request.state.owner, outcome="expired")
             return {"status": status}
 
     @app.get("/v1/connections/callback")
     def callback(request: Request):
+        require_enabled(live=True)
         if not provider:
             raise unconfigured()
         query = request.query_params
@@ -184,6 +191,7 @@ def workspace_routes(app: FastAPI, db, provider, session_owners):
         ):
             raise bad_consent()
         with db.write() as session:
+            require_enabled(live=True)
             row = session.scalar(select(Consent).filter_by(state_digest=digest(state)))
             if (
                 row is None
@@ -191,6 +199,8 @@ def workspace_routes(app: FastAPI, db, provider, session_owners):
                 or not row.verifier
                 or row.expires <= time.time()
             ):
+                if row and row.expires <= time.time():
+                    audit("consent.expired", outcome="expired")
                 raise bad_consent()
             owner = session_owners.get(row.session_digest)
             if (
@@ -203,14 +213,35 @@ def workspace_routes(app: FastAPI, db, provider, session_owners):
             encrypted = row.verifier
             row.verifier, row.status = None, "declined" if error else "exchanging"
         if error:
+            audit("consent.declined", owner=owner, outcome="declined")
             return PlainTextResponse("Google consent was declined. Return to Pebble.")
+        failure = None
         try:
-            refresh = provider.exchange(
-                row.service, code, provider.config.open(encrypted), row.account
+            deadline = min(row.expires, time.time() + bound("PEBBLE_STEP_TIMEOUT_SECONDS"))
+            with provider_budget(db, owner, deadline):
+                refresh = provider.exchange(
+                    row.service, code, provider.config.open(encrypted), row.account
+                )
+            require_enabled(live=True)
+        except Problem as exc:
+            refresh = None
+            failure = exc
+        except TimeoutError:
+            refresh = None
+            failure = Problem(
+                503,
+                "Google consent timed out.",
+                "Start a new consent request.",
+                reason="provider_timeout",
             )
         except GoogleUnavailable:
             refresh = None
         with db.write() as session:
+            try:
+                require_enabled(live=True)
+            except Problem as exc:
+                refresh = None
+                failure = exc
             attempt = session.get(Consent, row.id)
             if not attempt or attempt.status != "exchanging" or attempt.expires <= time.time():
                 raise bad_consent()
@@ -241,7 +272,7 @@ def workspace_routes(app: FastAPI, db, provider, session_owners):
                 attempt.status = "connected"
             success = attempt.status == "connected"
         if not success:
-            raise bad_consent()
+            raise failure or bad_consent()
         return PlainTextResponse(
             "Google consent complete. Return to Pebble to check the connection."
         )
@@ -318,7 +349,8 @@ def workspace_routes(app: FastAPI, db, provider, session_owners):
             if job.state in ACTIVE:
                 raise conflict()
             artifact_ids = select(Artifact.id).filter_by(job_id=job.id)
-            session.execute(delete(DraftEdit).where(DraftEdit.artifact_id.in_(artifact_ids)))
+            for model in (DraftEdit, ArtifactReceipt):
+                session.execute(delete(model).where(model.artifact_id.in_(artifact_ids)))
             for model in (Consent, LiveJob, Event, Applied, Dispatch, Artifact):
                 session.execute(delete(model).where(model.job_id == job.id))
             session.delete(job)
