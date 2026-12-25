@@ -179,7 +179,7 @@ export function Consent({ api, recovery }: { api: Workspace | undefined; recover
                   void run(async (signal) => {
                     const auth = await api.begin(service, address, signal, recovery?.job)
                     if (signal.aborted) return
-                    if (isTauri()) await openConsent(auth.authorization_url)
+                    if (isTauri()) await openConsent(auth.authorization_url, api.base, service)
                     else window.open(auth.authorization_url, '_blank', 'noopener,noreferrer')
                     if (!signal.aborted) wait({ ...auth, service, account: address })
                   })

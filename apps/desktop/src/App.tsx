@@ -19,6 +19,7 @@ import {
   Sprout,
   X,
 } from 'lucide-react'
+import { Diagnostics } from './Diagnostics'
 import { Consent } from './Consent'
 import { MemoryPanel } from './Memory'
 import { HistoryActions } from './History'
@@ -29,7 +30,7 @@ import { Gallery } from './Gallery'
 import { readLibrary } from './importPet'
 import { readPrefs, useDesktop, type Preferences } from './desktop'
 import { Detail } from './Detail'
-import { SampleRunner, type Task } from './runner'
+import { SampleRunner, displayState, unverifiedCompletion, type Task } from './runner'
 import { titles, samples, steps, type Sample } from './samples'
 
 const tabs = ['Active', 'Needs attention', 'History'] as const
@@ -43,15 +44,6 @@ const icons = {
 }
 const scenarios = Object.keys(titles) as Sample[]
 const builtin = new SampleRunner()
-function unverifiedCompletion(t: Task) {
-  return (
-    t.remote && t.job.state === 'completed' &&
-    (t.brief?.revision !== t.job.version || t.marks.t_verified_completion === undefined)
-  )
-}
-function displayState(t: Task) {
-  return unverifiedCompletion(t) ? (t.remote?.error ? 'failed' : 'running') : t.job.state
-}
 function group(t: Task): Tab {
   if (t.remote?.calendarOnly) return 'History'
   if (unverifiedCompletion(t)) return t.remote?.error ? 'Needs attention' : 'Active'
@@ -165,7 +157,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
   const pet = [...pack, ...library].find((item) => item.id === prefs.petId) ?? pebble
   const patch = (p: Partial<Preferences>) => set((old) => ({ ...old, ...p }))
   const [page, go] = useState<Page>(prefs.ready ? 'launcher' : 'welcome')
-  const [panel, show] = useState<'Appearance' | 'Connections' | 'Memory'>('Appearance')
+  const [panel, show] = useState<'Appearance' | 'Connections' | 'Memory' | 'Diagnostics'>('Appearance')
   const [message, announce] = useState('')
   const [tab, select] = useState<Tab>('Active')
   const [selected, pick] = useState<Task>()
@@ -252,6 +244,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
   useLayoutEffect(() => {
     // The persistent activity indicator also acknowledges background updates.
     if (runner.latest) runner.visual(runner.latest)
+    runner.measureDisplay()
     if (page === 'detail' && selected) pendingKey.current = null
   }, [revision, page, selected, runner])
   useEffect(() => {
@@ -443,13 +436,13 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                 <button onClick={dismiss}>Done</button>
               </div>
               <div className="filters">
-                {(['Appearance', 'Connections', 'Memory'] as const).map((name) => (
+                {(['Appearance', 'Connections', 'Memory', 'Diagnostics'] as const).map((name) => (
                   <button key={name} aria-pressed={panel === name} onClick={() => show(name)}>
                     {name}
                   </button>
                 ))}
               </div>
-              <RunnerSettings
+              {panel !== 'Diagnostics' && <RunnerSettings
                 config={config}
                 apply={(next) => {
                   if (
@@ -463,8 +456,8 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                   pick(undefined)
                   if (back === 'detail') remember('activity')
                 }}
-              />
-              {panel === 'Connections' ? (
+              />}
+              {panel === 'Diagnostics' ? <Diagnostics runner={runner} /> : panel === 'Connections' ? (
                 <Consent key={config.scope} api={remote?.workspace} />
               ) : panel === 'Memory' ? (
                 <MemoryPanel key={config.scope} api={remote?.workspace} />

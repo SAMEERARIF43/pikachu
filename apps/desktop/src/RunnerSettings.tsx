@@ -1,5 +1,5 @@
 import { isTauri } from '@tauri-apps/api/core'
-import { storeCredential } from './desktop'
+import { credential as vault } from './desktop'
 import { useState } from 'react'
 import { origin, type Connection } from './api'
 
@@ -37,6 +37,25 @@ export function RunnerSettings({ config, apply }: { config: Config; apply: (v: C
   const [remember, persist] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, say] = useState('')
+  async function manage(action: 'load' | 'forget') {
+    if (busy) return
+    setBusy(true)
+    say('')
+    try {
+      const value = await vault(origin(base), action)
+      if (action === 'load' && !value) throw Error('Missing credential')
+      secret(value ?? '')
+      persist(false)
+      say(action === 'load'
+        ? 'Loaded into memory. Save runner to use this credential.'
+        : 'Saved credential removed. An active session continues until you switch to Local sample.')
+    } catch {
+      secret('')
+      say('Secure storage unavailable or credential missing. No changes confirmed.')
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <form
       className="runner-settings"
@@ -58,18 +77,19 @@ export function RunnerSettings({ config, apply }: { config: Config; apply: (v: C
           const scope = enabled ? await namespace(normalized, credential) : ''
           if (!form.isConnected) return
           localStorage.setItem(key, JSON.stringify({ base: normalized }))
-          let warning = ''
+          let saved = false
           if (enabled && isTauri() && remember) {
             try {
-              await storeCredential(normalized, credential)
+              await vault(normalized, 'save', credential)
+              saved = true
             } catch {
-              warning = 'Keychain unavailable. Token kept in memory only.'
+              return say('Secure storage failed. Runner unchanged. Deselect secure storage for memory-only use.')
             }
           }
           if (!form.isConnected) return
           secret(credential)
           apply({ scope, enabled, base: normalized, token: credential })
-          say(warning || (enabled ? 'Runner saved for this session.' : 'Local sample enabled.'))
+          say(saved ? 'Credential saved securely for this API origin.' : enabled ? 'Runner saved for this session.' : 'Local sample enabled.')
         } catch {
           say('Could not configure the runner.')
         } finally {
@@ -102,6 +122,8 @@ export function RunnerSettings({ config, apply }: { config: Config; apply: (v: C
                 onChange={(e) => {
                   url(e.target.value)
                   secret('')
+                  persist(false)
+                  say('')
                 }}
               />
             </label>
@@ -119,10 +141,16 @@ export function RunnerSettings({ config, apply }: { config: Config; apply: (v: C
               credentials. Server jobs may continue.
             </small>
             {isTauri() ? (
-              <label className="toggle">
-                <input type="checkbox" checked={remember} onChange={(e) => persist(e.target.checked)} />
-                Request Keychain storage (preview)
-              </label>
+              <>
+                <label className="toggle">
+                  <input type="checkbox" checked={remember} onChange={(e) => persist(e.target.checked)} />
+                  Save or replace token in Keychain or Credential Manager
+                </label>
+                <div className="buttons">
+                  <button type="button" onClick={() => manage('load')}>Load saved token</button>
+                  <button type="button" onClick={() => manage('forget')}>Forget saved token</button>
+                </div>
+              </>
             ) : (
               <label className="toggle">
                 <input type="checkbox" checked={session} onChange={(e) => consent(e.target.checked)} />

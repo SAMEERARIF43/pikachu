@@ -1066,3 +1066,13 @@ time {
 .surface button {justify-self:start}
 .history-actions {margin:8px 0 20px}
 .history-actions .buttons {margin:6px 0}
+
+.benchmark-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 244px), 1fr));
+  gap: 10px;
+}
+.benchmark-grid .surface { gap: 6px; font-variant-numeric: tabular-nums; }
+.benchmark-grid .row { flex-wrap: wrap; gap: 6px; }
+.benchmark-grid [data-verdict='Fail'] { color: #ffdb88; background: #392b17; }
+.benchmark-grid [data-verdict='Pass'] { color: #99f1ce; background: #123629; }

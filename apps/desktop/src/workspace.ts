@@ -1,4 +1,4 @@
-import { Client, type Connection } from './api'
+import { Client, origin, type Connection } from './api'
 
 export const scopes = {
   calendar: 'https://www.googleapis.com/auth/calendar.events.readonly',
@@ -40,12 +40,12 @@ function memory(item: Memory) {
 // Provisional Sprint 4 wire shapes. PKCE verifier, callback and state binding
 // belong to the authenticated API, never to a local URL handler or the webview.
 export class Workspace extends Client {
-  private readonly callback: string
+  readonly base: string
   private deleted = new Set<string>()
   private readonly key: string
   constructor(connection: Connection) {
     super(connection)
-    this.callback = connection.base + '/v1/connections/callback'
+    this.base = origin(connection.base)
     this.key = 'pebble.forgotten.' + connection.scope
   }
   async grants(signal: AbortSignal): Promise<Grant[]> {
@@ -85,31 +85,7 @@ export class Workspace extends Client {
     })
     const data: Authorization = await response.json()
     id(data.authorization_id)
-    const url = new URL(data.authorization_url)
-    const q = url.searchParams
-    if (
-      q.get('client_id') !== clientId ||
-      q.get('redirect_uri') !== this.callback ||
-      (q.has('login_hint') && q.get('login_hint')?.toLowerCase() !== account.toLowerCase()) ||
-      url.origin !== 'https://accounts.google.com' ||
-      url.pathname !== '/o/oauth2/v2/auth' ||
-      url.username ||
-      url.password ||
-      url.hash ||
-      [...q.keys()].some((k) => q.getAll(k).length !== 1) ||
-      q.get('scope') !== scopes[service] ||
-      q.get('code_challenge_method') !== 'S256' ||
-      !/^[A-Za-z0-9_-]{43}$/.test(q.get('code_challenge') ?? '') ||
-      !q.get('state') ||
-      q.get('response_type') !== 'code' ||
-      q.has('code_verifier') ||
-      q.has('access_token') ||
-      q.has('client_secret') ||
-      q.has('id_token') ||
-      q.has('refresh_token') ||
-      q.get('include_granted_scopes') === 'true'
-    )
-      throw Error('Invalid authorization request')
+    const url = consentURL(data.authorization_url, this.base, service, clientId, account)
     return { authorization_id: data.authorization_id, authorization_url: url.href }
   }
   async disconnect(grant: Grant, signal: AbortSignal) {
@@ -159,4 +135,34 @@ export class Workspace extends Client {
   async deleteJob(job: string) {
     await this.request('jobs/' + id(job), undefined, undefined, undefined, 'DELETE')
   }
+}
+
+export function consentURL(raw: string, base: string, service: Service, clientId: string, account: string) {
+  if (!raw.startsWith('https://accounts.google.com/o/oauth2/v2/auth?') ||
+      raw.length > 8192 || /[\x00-\x20#]/.test(raw) ||
+      !clientId.endsWith('.apps.googleusercontent.com')) throw Error('Invalid consent destination')
+  const url = new URL(raw)
+  const allowed = new Set(['client_id', 'redirect_uri', 'response_type', 'scope', 'state',
+    'code_challenge', 'code_challenge_method', 'nonce', 'access_type', 'prompt',
+    'login_hint', 'include_granted_scopes'])
+  const q = url.searchParams
+  if (
+    q.get('client_id') !== clientId ||
+    q.get('redirect_uri') !== origin(base) + '/v1/connections/callback' ||
+    (q.has('login_hint') && q.get('login_hint')?.toLowerCase() !== account.toLowerCase()) ||
+    url.origin !== 'https://accounts.google.com' ||
+    url.pathname !== '/o/oauth2/v2/auth' ||
+    url.username ||
+    url.password ||
+    url.hash ||
+    [...q.keys()].some((k) => !allowed.has(k) || q.getAll(k).length !== 1) ||
+    q.get('scope') !== scopes[service] ||
+    q.get('code_challenge_method') !== 'S256' ||
+    !/^[A-Za-z0-9_-]{43}$/.test(q.get('code_challenge') ?? '') ||
+    !q.get('state')?.trim() ||
+    q.get('response_type') !== 'code' ||
+    !['', 'false'].includes(q.get('include_granted_scopes') ?? '')
+  )
+    throw Error('Invalid authorization request')
+  return url
 }
