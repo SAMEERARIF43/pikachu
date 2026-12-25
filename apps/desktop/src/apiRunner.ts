@@ -146,6 +146,7 @@ export class ApiRunner extends SampleRunner {
   private retries = new Map<Task, ReturnType<typeof setTimeout>>()
   private emergencyStops = new Map<Task, AbortController>()
   private emergencyTimers = new Map<Task, ReturnType<typeof setTimeout>>()
+  historyConfirmed = false
   historyError = ''
   recoveryBlocked = false
   constructor(connection: Connection) {
@@ -229,6 +230,7 @@ export class ApiRunner extends SampleRunner {
         // server ID. Wait for idempotent resubmission before importing rows.
         this.historyDeferred = this.tasks.some((t) => !t.remote?.submitted)
         if (this.historyDeferred) return
+        this.historyConfirmed = true
         this.historyError = ''
         for (const row of rows) {
           if (this.tasks.some((t) => t.job.job_id === row.job_id)) continue
@@ -252,6 +254,7 @@ export class ApiRunner extends SampleRunner {
     const existing = this.tasks.find((t) => t.request_key === key)
     if (existing) return existing
     const task = remoteTask(sample, key)
+    task.benchmark = { t_submit: task.marks.t_submit }
     this.tasks.unshift(task)
     this.publish(task)
     this.sync(task)
@@ -406,6 +409,7 @@ export class ApiRunner extends SampleRunner {
       r.controls = snapshot.allowed_controls
       r.choices = snapshot.choices
       t.meeting = t.inputs.calendar.find((m) => m.event_id === snapshot.meeting_id) ?? null
+      if (t.meeting) t.marks.t_first_useful_result ??= performance.now()
     }
   }
   private consume(t: Task, event: JobEvent) {
@@ -435,7 +439,7 @@ export class ApiRunner extends SampleRunner {
     }
     if (event.type === 'evidence_ready' && event.step === 'calendar') {
       t.meeting = t.inputs.calendar.find((m) => m.event_id === event.artifact_id) ?? null
-      t.marks.t_first_useful_result ??= performance.now()
+      if (t.meeting) t.marks.t_first_useful_result ??= performance.now()
     }
     t.events.push(event)
     this.publish(t)

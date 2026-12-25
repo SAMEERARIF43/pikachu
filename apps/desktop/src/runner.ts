@@ -27,6 +27,7 @@ export interface Task {
   request_key: string
   sample: Sample
   job: Job
+  benchmark?: Marks
   marks: Marks
   events: JobEvent[]
   rejected: number
@@ -66,6 +67,16 @@ function verifyResult(task: Task) {
   const key = 'pebble.brief.' + scope.job_id
   sessionStorage.setItem(key, stored)
   task.brief = verifyBrief(task.job, JSON.parse(sessionStorage.getItem(key)!), task.sources)
+}
+
+export function unverifiedCompletion(t: Task) {
+  return (
+    t.remote && t.job.state === 'completed' &&
+    (t.brief?.revision !== t.job.version || t.marks.t_verified_completion === undefined)
+  )
+}
+export function displayState(t: Task) {
+  return unverifiedCompletion(t) ? (t.remote?.error ? 'failed' : 'running') : t.job.state
 }
 
 export class SampleRunner {
@@ -108,6 +119,7 @@ export class SampleRunner {
       sample,
       inputs,
       marks: { t_submit },
+      benchmark: { t_submit },
       job: { job_id: crypto.randomUUID(), version: 1, last_sequence: 0, state: 'sending' },
       events: [],
       rejected: 0,
@@ -129,6 +141,31 @@ export class SampleRunner {
     if (task.events.some((e) => e.revision === task.job.version && e.type === 'queued')) {
       task.marks.t_confirmed_receipt ??= performance.now()
     }
+  }
+
+  // Only explicit submissions have a start time in this performance clock.
+  // A redirect can reset the runner's step marks, but the user's wait continues.
+  measureDisplay() {
+    let changed = false
+    const now = performance.now()
+    for (const task of this.tasks) {
+      const run = task.benchmark
+      if (!run) continue
+      const mark = (key: Exclude<keyof Marks, 't_submit'>) => {
+        if (run[key] !== undefined) return
+        run[key] = now
+        changed = true
+      }
+      mark('t_first_visual_reaction')
+      if (task.marks.t_confirmed_receipt !== undefined || task.remote?.submitted)
+        mark('t_confirmed_receipt')
+      if (task.meeting && task.marks.t_first_useful_result !== undefined)
+        mark('t_first_useful_result')
+      if (task.job.state === 'completed' && task.brief?.revision === task.job.version &&
+          task.marks.t_verified_completion !== undefined)
+        mark('t_verified_completion')
+    }
+    if (changed) this.notify()
   }
 
   private enqueue(task: Task) {

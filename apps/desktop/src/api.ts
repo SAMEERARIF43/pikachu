@@ -30,6 +30,7 @@ export interface Snapshot extends Job {
 
 export function origin(base: string) {
   const u = new URL(base)
+  if ((base !== u.origin && base !== u.origin + '/') || u.port === '0') throw Error('Invalid API origin')
   if (
     !['127.0.0.1', 'localhost'].includes(u.hostname) ||
     u.protocol !== 'http:' ||

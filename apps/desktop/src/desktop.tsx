@@ -140,12 +140,12 @@ export function FloatingPet() {
   )
 }
 
-// The native bridge fails closed until Keychain support ships. Never fall back
-// to web storage or send a credential to the floating window.
-export function storeCredential(base: string, token: string) {
-  return invoke<void>('store_credential', { base, token })
+// Restricted to the main window. No credential ever travels over pet events.
+export async function credential(base: string, operation: 'save' | 'load' | 'forget', token?: string) {
+  if (!isTauri()) throw Error('Native secure storage unavailable')
+  return invoke<string | null>('credential', { base, operation, token: token ?? null })
 }
 
-export function openConsent(url: string) {
-  return invoke<void>('open_google_consent', { url })
+export function openConsent(url: string, base: string, service: 'calendar' | 'gmail') {
+  return invoke<void>('open_google_consent', { url, base, service })
 }

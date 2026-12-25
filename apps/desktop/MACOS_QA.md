@@ -63,3 +63,30 @@ Sum the CPU time deltas in seconds and divide by six for percent of one core. Pa
   pending until the actual release process is separately authorized and run.
 - Transparent windows use Tauri's macOS private API feature. The team checklist
   plans direct distribution and excludes the Mac App Store for this beta.
+
+## Sprint 5 release evidence
+
+Keep a pass, fail or blocked entry per check with build, date, tester, device, expected outcome and redacted evidence. Repeat on current and previous supported macOS releases. A blocked live test cannot count as passed.
+
+### Native credentials and consent
+
+1. Before building, configure the same **public** VITE_GOOGLE_CLIENT_ID in the Vite and Cargo build environments. Use a registered testing client with exactly the selected API origin plus /v1/connections/callback. Do not use a client secret. Run the following on the Mac.
+
+```sh
+cd apps/desktop/src-tauri
+cargo check --target aarch64-apple-darwin
+cargo test --lib --target aarch64-apple-darwin
+```
+
+2. In a disposable macOS profile, choose Synthetic API at http://127.0.0.1:8000. Enter a disposable bearer, leave storage unchecked and Save runner. Quit from the tray. Reopen, choose API, verify the field is empty and Load saved token cannot restore it.
+3. Enter the disposable bearer again, select secure storage and save. Verify the Keychain Access entry for app.pebble.desktop.api by its metadata only. Confirm the API works. Quit, reopen, choose API and use Load saved token then Save runner. Confirm the same job history. Change the port and confirm no credential loads. Restore the original origin. Test locked or denied Keychain access. A failed save must display an error and leave the runner unchanged. No plaintext fallback, token in exports or pet-window access is permitted.
+4. Select Forget saved token, switch to Local sample and save to end the in-memory session. Quit and reopen. Verify Load fails for that origin. Repeat the round-trip on Windows using Credential Manager for Windows sign-off.
+5. With a compatible test API, choose Connections. Check Calendar events read-only and Gmail read-only separately. Confirm the original account and requested scope. Verify the system browser opens accounts.google.com over HTTPS at /o/oauth2/v2/auth with S256, state and exact loopback callback. Do not capture the URL. Cancel once. Try a different account and confirm no pending job retries. Reconnect the original account, check connection, retry and disconnect each grant.
+6. Run the negative URL tests. A lookalike host, extra callback path, different port, query or fragment, duplicate parameter, extra scope, missing state or plain PKCE must fail before launch. Confirm no general shell or webview OAuth access. The CSP permits IPC and configurable HTTP loopback ports. Google opens only in the external browser.
+
+### VoiceOver and export
+
+- With Hide pet, Plain icon and Reduced motion enabled, use only the keyboard. On Connections check distinct service names, status, account, scope, consent, cancel and disconnect. On Memory add, edit and forget a fictional fact. Check focus, confirmation and failure recovery. Reopen and confirm deletion. Verify the draft badge is announced.
+- Visit Settings → Diagnostics. Verify no data initially, submit a standard sample, then check counts and P50/P95 updates. Repeat in API mode after authenticating. The active runner and health must match. Reloaded historical jobs must not count as fresh runs.
+- Trigger Redacted Diagnostics Export and Activity → History → Export local JSON. Confirm a real file appears or the native save sheet completes, open both in a local JSON viewer and test cancel. A download request alone is insufficient. Diagnostics must contain only aggregate counts, fixed labels and numeric timings. Neither export may contain credentials, account addresses, quotes, draft content or raw errors. Block release if WebKit suppresses the download.
+- On the release build repeat the 600-second CPU procedure above. Close Diagnostics before measuring. Record summed CPU seconds, percentage, memory, Energy Impact and any process restarts. Require strictly under 1% for each idle configuration. Complete the [pilot runbook](PILOT_RUNBOOK.md) before invitations.
