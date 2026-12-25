@@ -6,14 +6,16 @@ import random
 import time
 from dataclasses import dataclass
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from .audit import audit
 from .contracts import FIXTURES, InvalidOutput
 from .db import Database, Dispatch, Job
 from .google import GoogleConfig, GoogleReader
-from .ledger import emit, redirect
+from .ledger import ACTIVE, emit, redirect
+from .limits import blocked, bound, job_deadline, validate_limits
 from .live import advance_live
 from .northwind import candidates
 from .verification import publish, sources
@@ -32,17 +34,27 @@ def ready(db: Database):
         select(Job.user_id)
         .where(Job.state == "running")
         .group_by(Job.user_id)
-        .having(func.count() >= 2)
+        .having(func.count() >= bound("PEBBLE_RUNNING_LIMIT"))
+    )
+    now = time.time()
+    expired = Job.created <= now - bound("PEBBLE_JOB_TIMEOUT_SECONDS")
+    blocked_step = (
+        True
+        if blocked()
+        else Dispatch.step.in_(("live_calendar", "live_gmail"))
+        if blocked(live=True)
+        else False
     )
     with db.read() as session:
+        runnable = or_(
+            Job.state.in_(("running", "needs_input")),
+            (Job.state == "queued") & Job.user_id.not_in(running),
+        )
         stmt = (
             select(Dispatch)
             .join(Job)
             .where(
-                Dispatch.due <= time.time(),
-                (Job.state == "running")
-                | ((Job.state == "queued") & Job.user_id.not_in(running))
-                | (Job.state == "needs_input"),
+                Job.state.in_(ACTIVE), or_(expired, blocked_step, (Dispatch.due <= now) & runnable)
             )
             .order_by(Dispatch.due, Job.created, Job.id)
             .limit(32)
@@ -123,9 +135,46 @@ def finish(session: Session, job: Job, pending: Dispatch):
     session.delete(pending)
 
 
+class WorkDisabled(Exception):
+    pass
+
+
+def fail_control(session, job, pending, reason):
+    audit(
+        "kill_switch.block" if reason == "kill_switch" else "job.timeout",
+        job=job,
+        outcome="rejected",
+        reason=reason,
+    )
+    job.state = "failed"
+    emit(session, job, "failed", "control", f"job.{reason}")
+    session.delete(pending)
+
+
 def advance(db: Database, ticket: Ticket, delay: float = 0, *, google=None) -> bool:
     """Recheck both revision and step under lock, before any output can land."""
-    if ticket.step in ("live_calendar", "live_gmail"):
+    live = ticket.step in ("live_calendar", "live_gmail")
+    with db.write() as session:
+        job = session.get(Job, ticket.job_id)
+        pending = session.get(Dispatch, ticket.job_id)
+        if not (
+            job
+            and pending
+            and job.version == ticket.revision
+            and pending.revision == ticket.revision
+            and pending.step == ticket.step
+            and job.state in ACTIVE
+        ):
+            return False
+        reason = (
+            "kill_switch"
+            if blocked(live=live)
+            else ("job_deadline" if job_deadline(job) <= time.time() else None)
+        )
+        if reason:
+            fail_control(session, job, pending, reason)
+            return True
+    if live:
         return advance_live(db, ticket, google, delay)
     with db.write() as session:
         job = session.get(Job, ticket.job_id)
@@ -139,6 +188,9 @@ def advance(db: Database, ticket: Ticket, delay: float = 0, *, google=None) -> b
             or pending.due > time.time()
         ):
             return False
+        if blocked():
+            fail_control(session, job, pending, "kill_switch")
+            return True
         previous_state = job.state
         if job.state == "queued":
             count = session.scalar(
@@ -146,7 +198,7 @@ def advance(db: Database, ticket: Ticket, delay: float = 0, *, google=None) -> b
                 .select_from(Job)
                 .filter_by(user_id=job.user_id, state="running")
             )
-            if count >= 2:
+            if count >= bound("PEBBLE_RUNNING_LIMIT"):
                 return False
             job.state = "running"
         elif job.state != "running" and not (
@@ -154,25 +206,35 @@ def advance(db: Database, ticket: Ticket, delay: float = 0, *, google=None) -> b
         ):
             return False
         pending.due = time.time() + delay
+        deadline = min(job_deadline(job), time.time() + bound("PEBBLE_STEP_TIMEOUT_SECONDS"))
         try:
             with session.begin_nested():
                 execute(session, job, pending)
+                if blocked():
+                    raise WorkDisabled
+                if time.time() >= deadline:
+                    raise TimeoutError
                 pending.attempts = 0
+        except WorkDisabled:
+            fail_control(session, job, pending, "kill_switch")
         except (TimeoutError, ConnectionError):
             # The savepoint rolls back all step effects. Keep the budget across
             # process restarts, separately from ledger connectivity backoff.
-            if pending.attempts >= 2:
+            if time.time() >= job_deadline(job) or pending.attempts >= bound("PEBBLE_STEP_RETRIES"):
+                audit("job.timeout", job=job, outcome="failed", reason="retry_ceiling")
                 job.state = "failed"
                 emit(session, job, "failed", pending.step, "job.retries_exhausted")
                 session.delete(pending)
             else:
                 job.state = previous_state
                 pending.attempts += 1
-                pending.due = (
-                    time.time() + 0.25 * 2 ** (pending.attempts - 1) + random.uniform(0, 0.1)
+                pending.due = time.time() + min(
+                    bound("PEBBLE_RETRY_BACKOFF_SECONDS"),
+                    0.25 * 2 ** (pending.attempts - 1) + random.uniform(0, 0.1),
                 )
                 emit(session, job, "delayed", pending.step, "job.retry_scheduled")
         except InvalidOutput:
+            audit("verification.reject", job=job, outcome="rejected", reason="worker_output")
             # Roll back **all** attempted artifacts and their events on a bad readback.
             job.state = "failed"
             emit(session, job, "failed", "verify", "brief.invalid")
@@ -181,6 +243,7 @@ def advance(db: Database, ticket: Ticket, delay: float = 0, *, google=None) -> b
 
 
 def run():
+    validate_limits()
     db = Database()
     config = GoogleConfig.from_env()
     google = GoogleReader(config) if config else None

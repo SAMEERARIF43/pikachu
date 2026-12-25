@@ -167,3 +167,70 @@ to verify live job submission, calendar_only and PATCH. Live Gmail recovery
 has to use the actual account, rather than the frozen runner's fixture
 account. Use the authorization-status route to distinguish decline and
 expiry. No live Google credentials are needed by the offline test suite.
+
+## Sprint 5 pilot controls
+
+Set the same limits in the API and worker environments. Startup rejects
+values outside the ranges below. The database bootstraps the daily usage
+and verification receipt tables on startup using the existing migration-free
+SQLite setup.
+
+| Backend variable | Default | Accepted range or behavior |
+| --- | --- | --- |
+| `PEBBLE_RUNNING_LIMIT` | 2 | 1–20 running jobs per user across workspaces |
+| `PEBBLE_UNFINISHED_LIMIT` | 20 | 1–500 unfinished jobs per user across workspaces |
+| `PEBBLE_DAILY_JOB_LIMIT` | 100 | 1–5,000 new jobs per user and workspace per UTC day |
+| `PEBBLE_DAILY_PROVIDER_LIMIT` | 500 | 1–50,000 Google HTTP attempts per user and workspace per UTC day |
+| `PEBBLE_API_TIMEOUT_SECONDS` | 20 | 1–120 seconds to begin a response |
+| `PEBBLE_PROVIDER_TIMEOUT_SECONDS` | 5 | 1–30 seconds per Google HTTP request |
+| `PEBBLE_JOB_TIMEOUT_SECONDS` | 86400 | 1–604,800 seconds from original admission, including time queued or paused |
+| `PEBBLE_STEP_TIMEOUT_SECONDS` | 45 | 1–300 seconds per worker step or live fetch lease, bounded by the job deadline |
+| `PEBBLE_STEP_RETRIES` | 2 | 0–8 persisted automatic retries after the initial synthetic step attempt |
+| `PEBBLE_RETRY_BACKOFF_SECONDS` | 5 | 1–60 seconds of maximum delay for persisted exponential retry backoff |
+| `PEBBLE_KILL_SWITCH` | off | Blocks new jobs, job commands that initiate work, consent, and provider calls |
+| `PEBBLE_LIVE_GOOGLE_DISABLED` | off | Applies the same block to live Google operations only |
+
+Daily counters reset by UTC date. Idempotent submit replay and reads do not
+consume job budget. A deleted job does not refund its admission. Provider
+counts include token, account verification, and data requests, including
+failed attempts. Limit failures at admission and OAuth return HTTP 429
+with `message`, `recovery`, `request_id`, and the matching `X-Request-ID`.
+A running job that loses Gmail availability because of a timeout or budget
+limit can return a partial brief with verified Calendar evidence. A timed
+out Calendar step fails the job and releases its running slot. SSE can
+continue after its response headers are sent.
+
+To stop new work during a pilot incident, stop the worker, set the
+appropriate switch to `1` in both process environments, and restart the API
+and worker. A process receives environment changes at restart. Empty,
+`0`, `false`, `off` and `no` disable a switch, ignoring case. Any other
+value activates it. Blocked operations return HTTP 503 and affected worker
+dispatch is fenced. A request transmitted before the switch takes effect
+can still reach Google. Health, reads, pause, stop, disconnect, and deletion
+stay available for inspection and cleanup. Clear both switches as appropriate
+and restart both processes to restore normal dispatch.
+
+The `pebble.audit` logger emits one JSON object per record to stderr. Every
+record contains `timestamp_utc`, `event`, and `outcome`. Depending on the
+event it can include a server-generated `request_id`, a `reason` code, a
+numeric `count`, and SHA-256 digests under `user_id`, `workspace_id`,
+`job_id`, `artifact_id`, or `grant_id`. Audit covers auth, consent,
+revocation, jobs, draft edits, memory, caps, verification, and kill-switch
+blocks. Keep access logs disabled on reverse proxies and the callback
+listener. Keep SQL statement and HTTP debug logging disabled in the pilot.
+
+T11 tests cover capacity, daily admission and provider budgets, expiry,
+provider deadlines, and persisted retry limits. T12 checks generated
+artifacts against the scoped fixture or Google metadata, verifies stored
+artifacts again on read, and rejects unsupported evidence or claims,
+unexpected fields, and provider message IDs. New briefs store their
+retrieval timestamps in independent receipts. Older briefs without a receipt
+retain their original retrieval timestamp and still undergo source and
+payload verification. User edits to a private draft remain separate from the
+generated artifact. Run the offline gates from `services/api/`.
+
+~~~sh
+uv run --locked pytest -q
+uv run --locked ruff check src tests
+uv run --locked ruff format --check src tests
+~~~

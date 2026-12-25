@@ -1,13 +1,15 @@
 """Build synthetic answers from fixed examples and verify against scoped inputs."""
 
 import time
+from copy import deepcopy
 from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .audit import audit
 from .contracts import FIXTURES, InvalidOutput, validate
-from .db import Artifact, Job, LiveJob, uid
+from .db import Artifact, ArtifactReceipt, Job, LiveJob, uid
 from .northwind import add_facts, meeting
 from .protocol import unavailable
 
@@ -53,7 +55,7 @@ def sources(job: Job):
     return found
 
 
-def compose(job: Job, artifact_id: str, retrieved_at: str):
+def synthetic_projection(job: Job, artifact_id: str, retrieved_at: str):
     evidence = sources(job)
     brief = {
         "job_id": job.id,
@@ -80,27 +82,56 @@ def compose(job: Job, artifact_id: str, retrieved_at: str):
     return brief
 
 
-def verify(job: Job, brief: dict, artifact_id: str):
-    validate("MeetingBrief", brief)
-    expected = compose(job, artifact_id, brief["retrieved_at_utc"])
-    allowed = {e["source_id"] for e in expected["evidence"]}
-    for claim in [brief["last_decision"], *brief["commitments"], brief["draft"]]:
-        if claim and not set(claim["source_ids"]) <= allowed:
-            raise InvalidOutput("Unsupported source")
-    # Exact comparison is intentionally limited to these deterministic examples.
-    if brief != expected:
-        raise InvalidOutput("Unverified synthetic output")
-    if brief["draft"]:
-        validate("PrivateDraft", brief["draft"])
-        if brief["draft"]["recipient"] != brief["meeting"]["organizer"]:
-            raise InvalidOutput("Wrong recipient")
+def compose(job: Job, artifact_id: str, retrieved_at: str):
+    return deepcopy(synthetic_projection(job, artifact_id, retrieved_at))
+
+
+def reject_provider_ids(payload):
+    if isinstance(payload, dict):
+        if "message_id" in payload or "provider_message_id" in payload:
+            raise InvalidOutput("Private artifacts cannot contain provider message IDs")
+        for value in payload.values():
+            reject_provider_ids(value)
+    elif isinstance(payload, list):
+        for value in payload:
+            reject_provider_ids(value)
+
+
+def verify(job: Job, brief: dict, artifact_id: str, *, live=None, retrieved_at=None):
+    try:
+        reject_provider_ids(brief)
+        validate("MeetingBrief", brief)
+        timestamp = retrieved_at if retrieved_at is not None else brief["retrieved_at_utc"]
+        if live is not None:
+            from .live import live_projection
+
+            expected = live_projection(job, live, artifact_id, timestamp)
+        else:
+            expected = synthetic_projection(job, artifact_id, timestamp)
+        allowed = {row["source_id"] for row in expected["evidence"]}
+        for claim in [brief["last_decision"], *brief["commitments"], brief["draft"]]:
+            if claim and not set(claim["source_ids"]) <= allowed:
+                raise InvalidOutput("Unsupported source")
+        if brief != expected:
+            raise InvalidOutput("Output differs from trusted projection")
+        if brief["draft"]:
+            validate("PrivateDraft", brief["draft"])
+    except InvalidOutput:
+        audit(
+            "verification.reject",
+            job=job,
+            artifact_id=artifact_id,
+            outcome="rejected",
+            reason="projection_mismatch",
+        )
+        raise
 
 
 def current(job: Job):
     return select(Artifact).where(Artifact.job_id == job.id, Artifact.revision == job.version)
 
 
-def verified_rows(session: Session, job: Job):
+def _verified_rows(session: Session, job: Job):
     rows = session.scalars(current(job).execution_options(populate_existing=True)).all()
     if not rows or any(row.expires <= time.time() for row in rows):
         raise unavailable()
@@ -110,14 +141,14 @@ def verified_rows(session: Session, job: Job):
     if "brief" not in by_kind:
         raise InvalidOutput("Missing brief")
     brief = by_kind["brief"]
-    live = session.get(LiveJob, job.id)
-    if live:
-        from .live import live_brief
-
-        if brief.payload != live_brief(job, live, brief.id, brief.payload["retrieved_at_utc"]):
-            raise InvalidOutput("Unverified live output")
-    else:
-        verify(job, brief.payload, brief.id)
+    receipt = session.get(ArtifactReceipt, brief.id)
+    verify(
+        job,
+        brief.payload,
+        brief.id,
+        live=session.get(LiveJob, job.id),
+        retrieved_at=receipt.retrieved_at if receipt else None,
+    )
     draft = brief.payload["draft"]
     if set(by_kind) != ({"brief", "draft"} if draft else {"brief"}):
         raise InvalidOutput("Missing or unexpected artifact")
@@ -126,15 +157,23 @@ def verified_rows(session: Session, job: Job):
     return rows
 
 
+def verified_rows(session: Session, job: Job):
+    try:
+        return _verified_rows(session, job)
+    except InvalidOutput:
+        audit("verification.reject", job=job, outcome="rejected", reason="stored_output")
+        raise
+
+
 def publish(session: Session, job: Job, *, live=None):
-    brief_id = uid()
+    brief_id, timestamp = uid(), utc()
     if live:
         from .live import live_brief
 
-        brief = live_brief(job, live, brief_id, utc())
+        brief = live_brief(job, live, brief_id, timestamp)
     else:
-        brief = compose(job, brief_id, utc())
-        verify(job, brief, brief_id)
+        brief = compose(job, brief_id, timestamp)
+    verify(job, brief, brief_id, live=live, retrieved_at=timestamp)
     expires = time.time() + 30 * 86400
     for kind, artifact_id, payload in (
         ("brief", brief_id, brief),
@@ -152,6 +191,8 @@ def publish(session: Session, job: Job, *, live=None):
                     provider_message_id=None,
                 )
             )
+    session.flush()
+    session.add(ArtifactReceipt(artifact_id=brief_id, retrieved_at=timestamp))
     session.flush()
     verified_rows(session, job)
     return brief_id, bool(brief["missing_context"])

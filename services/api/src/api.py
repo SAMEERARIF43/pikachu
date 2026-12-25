@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import os
 import re
 import time
@@ -16,10 +17,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
+from .audit import audit, request_deadline, request_id
 from .contracts import InvalidOutput, validate
 from .db import Database, Event, Job, uid
 from .google import GoogleConfig, GoogleReader
 from .ledger import apply, get_artifact, owned, snapshot, submit
+from .limits import bound, require_enabled, validate_limits
 from .protocol import Command, Owner, Problem, Submit
 from .workspace import digest, unconfigured, workspace_routes
 
@@ -107,10 +110,13 @@ def create_app(
     database_url: str | None = None,
     *,
     sessions: dict[str, tuple[str, str]] | None = None,
-    active_limit: int = 20,
+    active_limit: int | None = None,
     google: GoogleReader | None = None,
 ):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    validate_limits()
+    active_limit = active_limit if active_limit is not None else bound("PEBBLE_UNFINISHED_LIMIT")
+    logging.getLogger("uvicorn.access").disabled = True
     db = Database(database_url)
     app.state.db = db
     accounts = {
@@ -123,6 +129,20 @@ def create_app(
     session_owners = {digest(token): owner for token, owner in accounts.items()}
 
     def error(request: Request, problem: Problem):
+        if problem.reason == "kill_switch":
+            name = "kill_switch.block"
+        elif problem.status == 429:
+            name = "capacity.reject"
+        elif problem.status in (401, 403):
+            name = "auth.reject"
+        else:
+            name = "request.reject"
+        audit(
+            name,
+            owner=getattr(request.state, "owner", None),
+            outcome="rejected",
+            reason=problem.reason or f"http_{problem.status}",
+        )
         headers = {"WWW-Authenticate": "Bearer"} if problem.status == 401 else {}
         if problem.status in (429, 503):
             headers["Retry-After"] = "2"
@@ -139,21 +159,55 @@ def create_app(
     @app.middleware("http")
     async def authenticate(request: Request, call_next):
         request.state.request_id = uid()
-        scheme, _, token = request.headers.get("authorization", "").partition(" ")
-        owner = accounts.get(token) if scheme.lower() == "bearer" and token else None
-        is_callback = (
-            request.method == "GET"
-            and request.url.path == "/v1/connections/callback"
-            and not request.headers.get("authorization")
-        )
-        if not owner and not is_callback:
-            response = error(
-                request, Problem(401, "Session required.", "Provide a valid bearer token.")
+        marker = request_id.set(request.state.request_id)
+        timeout = bound("PEBBLE_API_TIMEOUT_SECONDS")
+        deadline_marker = request_deadline.set(time.monotonic() + timeout)
+        try:
+            scheme, _, token = request.headers.get("authorization", "").partition(" ")
+            owner = accounts.get(token) if scheme.lower() == "bearer" and token else None
+            is_callback = (
+                request.method == "GET"
+                and request.url.path == "/v1/connections/callback"
+                and not request.headers.get("authorization")
             )
-        else:
-            request.state.owner = owner
-            request.state.session_digest = digest(token) if owner else None
-            response = await call_next(request)
+            if not owner and not is_callback:
+                response = error(
+                    request, Problem(401, "Session required.", "Provide a valid bearer token.")
+                )
+            else:
+                request.state.owner = owner
+                request.state.session_digest = digest(token) if owner else None
+                try:
+                    async with asyncio.timeout(timeout):
+                        response = await call_next(request)
+                except TimeoutError:
+                    response = error(
+                        request,
+                        Problem(
+                            503,
+                            "API request timed out.",
+                            "Retry using the same request or command key.",
+                            reason="api_timeout",
+                        ),
+                    )
+            event_name = {
+                "create": "job.submit",
+                "command": "job.command",
+                "delete_job": "job.delete",
+                "begin": "consent.start",
+                "callback": "consent.callback",
+                "disconnect": "grant.disconnect",
+                "memories": "memory.read",
+                "add_memory": "memory.create",
+                "patch_memory": "memory.update",
+                "forget": "memory.delete",
+                "edit_draft": "draft.patch",
+            }.get(getattr(request.scope.get("route"), "name", None))
+            if event_name and response.status_code < 400:
+                audit(event_name, owner=getattr(request.state, "owner", None))
+        finally:
+            request_deadline.reset(deadline_marker)
+            request_id.reset(marker)
         response.headers["X-Request-ID"] = request.state.request_id
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -184,9 +238,11 @@ def create_app(
 
     @app.post("/v1/jobs", status_code=202)
     def create(request: Request, body: Submit):
+        require_enabled(body.connection == "google")
         if body.connection == "google" and google is None:
             raise unconfigured()
         with db.write() as session:
+            require_enabled(body.connection == "google")
             return submit(session, request.state.owner, body, active_limit)
 
     @app.get("/v1/jobs")
