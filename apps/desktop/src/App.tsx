@@ -68,12 +68,14 @@ function Launcher({
   view,
   dismiss,
   blocked,
+  live,
 }: {
   run: (sample: Sample) => void
   recent: Task[]
   view: (t: Task) => void
   dismiss: () => void
   blocked: boolean
+  live: boolean
 }) {
   const [query, change] = useState('')
   function submit() {
@@ -89,56 +91,69 @@ function Launcher({
   return (
     <>
       <div className="row">
-        <h1>Run a sample</h1>
+        <h1>{live ? 'Google Workspace' : 'Run a sample'}</h1>
         <button className="icon" aria-label="Dismiss launcher" onClick={dismiss}>
           <X />
         </button>
       </div>
-      <p>Try a fictional meeting request. Everything runs locally.</p>
-      <div className="composer">
-        <textarea
-          aria-label="Sample request"
-          autoFocus
-          rows={3}
-          disabled={blocked}
-          value={query}
-          onChange={(e) => change(e.target.value)}
-          placeholder={samples.standard.request}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              if (!e.repeat) submit()
-            }
-          }}
-        />
-        <div className="row">
-          <small>
-            Enter to run <CornerDownLeft /> · Shift + Enter for a new line
-          </small>
-          <button className="primary icon" aria-label="Run request" onClick={submit} disabled={blocked}>
-            <ArrowUp />
-          </button>
-        </div>
-      </div>
-      <h3>Quick samples</h3>
-      <div className="chips">
-        {scenarios.map((key) => {
-          const Icon = icons[key]
-          return (
-            <button onClick={() => run(key)} key={key} disabled={blocked}>
-              <Icon />
-              {titles[key]}
-            </button>
-          )
-        })}
-      </div>
-      <small>Requests match these four examples only. Other text runs the meeting brief.</small>
+      {live ? (
+        <button className="primary" disabled={blocked} onClick={() => run('standard')}>
+          Prepare next Google meeting
+        </button>
+      ) : (
+        <>
+          <p>Try a fictional meeting request. Everything runs locally.</p>
+          <div className="composer">
+            <textarea
+              aria-label="Sample request"
+              autoFocus
+              rows={3}
+              disabled={blocked}
+              value={query}
+              onChange={(e) => change(e.target.value)}
+              placeholder={samples.standard.request}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  if (!e.repeat) submit()
+                }
+              }}
+            />
+            <div className="row">
+              <small>
+                Enter to run <CornerDownLeft /> · Shift + Enter for a new line
+              </small>
+              <button
+                className="primary icon"
+                aria-label="Run request"
+                onClick={submit}
+                disabled={blocked}
+              >
+                <ArrowUp />
+              </button>
+            </div>
+          </div>
+          <h3>Quick samples</h3>
+          <div className="chips">
+            {scenarios.map((key) => {
+              const Icon = icons[key]
+              return (
+                <button onClick={() => run(key)} key={key} disabled={blocked}>
+                  <Icon />
+                  {titles[key]}
+                </button>
+              )
+            })}
+          </div>
+          <small>Requests match these four examples only. Other text runs the meeting brief.</small>
+        </>
+      )}
       {recent.length > 0 && (
         <>
           <h3>Recent tasks</h3>
           {recent.slice(0, 2).map((t) => (
             <button className="row recent" key={t.job.job_id} onClick={() => view(t)}>
-              {titles[t.sample]} · {status(t)} <ChevronRight />
+              {t.remote?.live ? 'Google meeting brief' : titles[t.sample]} · {status(t)} <ChevronRight />
             </button>
           ))}
         </>
@@ -217,10 +232,12 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
   }
   // Keep the same key for repeated activation until the submitting surface unmounts.
   const pendingKey = useRef<string | null>(null)
-  function start(sample: Sample) {
+  function start(sample: Sample, live = !!remote?.live) {
     if (remote?.recoveryBlocked) return
     pendingKey.current ??= crypto.randomUUID()
-    const task = runner.submit(sample, pendingKey.current)
+    const task = remote
+      ? remote.submit(sample, pendingKey.current, live)
+      : local.submit(sample, pendingKey.current)
     patch({ ready: true, name: prefs.name.trim() || pet.name })
     view(task)
   }
@@ -300,7 +317,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
           {welcome ? (
             <span className="local">
               <ShieldCheck />
-              {remote ? 'Synthetic API' : 'Local sample'}
+              {remote?.live ? 'Live Google Workspace' : remote ? 'Synthetic API' : 'Local sample'}
             </span>
           ) : (
             <>
@@ -343,7 +360,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                 <h2>{name}</h2>
                 <small>
                   <span className="dot" />
-                  {remote ? 'Synthetic API' : 'Local only'}
+                  {remote?.live ? 'Live Google Workspace' : remote ? 'Synthetic API' : 'Local only'}
                 </small>
               </div>
               <nav aria-label="Activity panel">
@@ -378,7 +395,8 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
               )
               .map((t) => (
                 <button className="recent network-status" key={t.request_key} onClick={() => view(t)}>
-                  {titles[t.sample]} · {status(t)} {t.remote?.error}
+                  {t.remote?.live ? 'Google meeting brief' : titles[t.sample]} · {status(t)}{' '}
+                  {t.remote?.error}
                 </button>
               ))}
           {error && <p role="alert">{error}</p>}
@@ -393,7 +411,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
               <div className="actions">
                 <button
                   className="primary try"
-                  onClick={() => start('standard')}
+                  onClick={() => start('standard', false)}
                   disabled={remote?.recoveryBlocked}
                 >
                   Try sample <ArrowRight />
@@ -427,6 +445,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
               view={view}
               dismiss={dismiss}
               blocked={!!remote?.recoveryBlocked}
+              live={!!remote?.live}
             />
           )}
           {page === 'settings' && (
@@ -442,22 +461,27 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                   </button>
                 ))}
               </div>
-              {panel !== 'Diagnostics' && <RunnerSettings
-                config={config}
-                apply={(next) => {
-                  if (
-                    config.enabled === next.enabled &&
-                    config.base === next.base &&
-                    config.token === next.token
-                  )
-                    return
-                  configure(next)
-                  connect(next.enabled ? new ApiRunner(next) : null)
-                  pick(undefined)
-                  if (back === 'detail') remember('activity')
-                }}
-              />}
-              {panel === 'Diagnostics' ? <Diagnostics runner={runner} /> : panel === 'Connections' ? (
+              {panel !== 'Diagnostics' && (
+                <RunnerSettings
+                  config={config}
+                  apply={(next) => {
+                    if (
+                      config.enabled === next.enabled &&
+                      !!config.live === !!next.live &&
+                      config.base === next.base &&
+                      config.token === next.token
+                    )
+                      return
+                    configure(next)
+                    connect(next.enabled ? new ApiRunner(next) : null)
+                    pick(undefined)
+                    if (back === 'detail') remember('activity')
+                  }}
+                />
+              )}
+              {panel === 'Diagnostics' ? (
+                <Diagnostics runner={runner} />
+              ) : panel === 'Connections' ? (
                 <Consent key={config.scope} api={remote?.workspace} />
               ) : panel === 'Memory' ? (
                 <MemoryPanel key={config.scope} api={remote?.workspace} />
@@ -499,8 +523,8 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                     </button>
                   )}
                   <p>
-                    Appearance and draft edits stay on this device. Synthetic API jobs persist on the
-                    local server.
+                    Appearance stays on this device. API jobs and saved live drafts persist on the local
+                    server.
                   </p>
                 </>
               )}
@@ -524,7 +548,8 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                   <Fragment key={task.job.job_id}>
                     <button className="task" disabled={task.deleting} onClick={() => view(task)}>
                       <b>
-                        {task.meeting?.title ?? titles[task.sample]}{' '}
+                        {task.meeting?.title ??
+                          (task.remote?.live ? 'Google meeting brief' : titles[task.sample])}{' '}
                         <span className="pill" data-state={displayState(task)}>
                           {status(task)}
                         </span>
@@ -533,11 +558,18 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                         {runner.position(task) ? 'Queue position ' + runner.position(task) : last(task)}
                       </span>
                       <small>
-                        {task.inputs.account} ·{' '}
+                        {task.remote?.live
+                          ? (task.brief?.evidence[0]?.account ?? 'Google Workspace')
+                          : task.inputs.account}{' '}
+                        ·{' '}
                         {new Date(task.events.at(-1)?.timestamp_utc ?? Date.now()).toLocaleTimeString()}
                       </small>
                     </button>
-                    {tab === 'History' && (
+                    {tab === 'Active' && task.remote?.live && (
+                      <small>Stop the job before deleting it.</small>
+                    )}
+                    {(tab === 'History' ||
+                      (task.remote?.live && ['partial', 'failed'].includes(task.job.state))) && (
                       <HistoryActions
                         task={task}
                         runner={runner}
@@ -576,7 +608,10 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                   {status(selected)}
                 </span>
               </div>
-              <small>{titles[selected.sample]} · Fictional sample</small>
+              <small>
+                {selected.remote?.live ? 'Google meeting brief' : titles[selected.sample]} ·{' '}
+                {selected.remote?.live ? 'Live Google Workspace' : 'Fictional sample'}
+              </small>
               {!selected.meeting && selected.job.state !== 'needs_input' && <h2>{last(selected)}</h2>}
               <Detail
                 key={selected.job.job_id + ':' + selected.job.version}

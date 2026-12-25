@@ -13,6 +13,7 @@ export interface Marks {
 export interface Task {
   remote?: {
     calendarOnly?: boolean
+    live?: boolean
     gmailRetry?: { authorization: string; version: number }
     cursor: number
     confirmed: number
@@ -24,6 +25,7 @@ export interface Task {
     controls: import('./api').Action[]
   }
   deleting?: boolean
+  draftId?: string
   request_key: string
   sample: Sample
   job: Job
@@ -71,7 +73,8 @@ function verifyResult(task: Task) {
 
 export function unverifiedCompletion(t: Task) {
   return (
-    t.remote && t.job.state === 'completed' &&
+    t.remote &&
+    t.job.state === 'completed' &&
     (t.brief?.revision !== t.job.version || t.marks.t_verified_completion === undefined)
   )
 }
@@ -159,10 +162,12 @@ export class SampleRunner {
       mark('t_first_visual_reaction')
       if (task.marks.t_confirmed_receipt !== undefined || task.remote?.submitted)
         mark('t_confirmed_receipt')
-      if (task.meeting && task.marks.t_first_useful_result !== undefined)
-        mark('t_first_useful_result')
-      if (task.job.state === 'completed' && task.brief?.revision === task.job.version &&
-          task.marks.t_verified_completion !== undefined)
+      if (task.meeting && task.marks.t_first_useful_result !== undefined) mark('t_first_useful_result')
+      if (
+        task.job.state === 'completed' &&
+        task.brief?.revision === task.job.version &&
+        task.marks.t_verified_completion !== undefined
+      )
         mark('t_verified_completion')
     }
     if (changed) this.notify()
