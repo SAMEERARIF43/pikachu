@@ -218,3 +218,33 @@ class ArtifactReceipt(Base):
     __tablename__ = "artifact_receipts"
     artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id"), primary_key=True)
     retrieved_at: Mapped[str]
+
+
+class ActivityScope:
+    user_id: Mapped[str] = mapped_column(primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(primary_key=True)
+
+
+class Tracking(ActivityScope, Base):
+    __tablename__ = "activity_settings"
+    enabled: Mapped[bool] = mapped_column(default=False)
+    paused: Mapped[bool] = mapped_column(default=False)
+    labels: Mapped[bool] = mapped_column(default=False)
+    generation: Mapped[str]
+    since: Mapped[int]
+
+
+class Interval(ActivityScope, Base):
+    __tablename__ = "activity_intervals"
+    start: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[str] = mapped_column(index=True)
+    kind: Mapped[str]
+    label: Mapped[str | None]
+
+
+class Recap(ActivityScope, Base):
+    __tablename__ = "activity_recaps"
+    day: Mapped[str] = mapped_column(primary_key=True)
+    active_minutes: Mapped[int]
+    afk_minutes: Mapped[int]
+    suggestion: Mapped[str]

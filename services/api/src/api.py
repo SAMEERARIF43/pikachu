@@ -17,6 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
+from .activity import activity_routes
 from .audit import audit, request_deadline, request_id
 from .contracts import InvalidOutput, validate
 from .db import Database, Event, Job, uid
@@ -202,6 +203,8 @@ def create_app(
                 "patch_memory": "memory.update",
                 "forget": "memory.delete",
                 "edit_draft": "draft.patch",
+                "configure_tracking": "activity.settings",
+                "clear_activity": "activity.delete",
             }.get(getattr(request.scope.get("route"), "name", None))
             if event_name and response.status_code < 400:
                 audit(event_name, owner=getattr(request.state, "owner", None))
@@ -294,5 +297,6 @@ def create_app(
         with db.read() as session:
             return get_artifact(session, request.state.owner, artifact_id)
 
+    activity_routes(app, db)
     workspace_routes(app, db, google, session_owners)
     return app

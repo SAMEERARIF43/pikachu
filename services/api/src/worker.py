@@ -10,6 +10,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from .activity import recap_due
 from .audit import audit
 from .contracts import FIXTURES, InvalidOutput
 from .db import Database, Dispatch, Job
@@ -251,8 +252,12 @@ def run():
     if not 0 <= delay <= 10:
         raise ValueError("Invalid step delay")
     backoff = 0.1
+    next_recap = 0.0
     while True:
         try:
+            if time.monotonic() >= next_recap:
+                recap_due(db)
+                next_recap = time.monotonic() + 60
             tickets = ready(db)
             for ticket in tickets:
                 advance(db, ticket, delay, google=google)
