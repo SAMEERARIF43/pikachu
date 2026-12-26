@@ -1,0 +1,14 @@
+{
+  "identifier": "workspace",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:event:allow-emit-to",
+    "allow-configure-pet",
+    "allow-nudge",
+    "allow-dismiss",
+    "allow-credential",
+    "allow-open-google-consent"
+  ]
+}

@@ -1,7 +1,10 @@
+mod companion;
 mod security;
+use companion::Companion;
+use std::sync::atomic::Ordering;
 use tauri::{
     menu::MenuBuilder, tray::TrayIconBuilder, AppHandle, Emitter, LogicalSize, Manager,
-    PhysicalPosition, WebviewWindow, WindowEvent,
+    PhysicalPosition, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
@@ -27,58 +30,85 @@ fn dismiss(app: AppHandle) {
     }
 }
 
-fn clamp(pet: &WebviewWindow, dx: i32, dy: i32) -> tauri::Result<()> {
-    let position = pet.outer_position()?;
-    let size = pet.outer_size()?;
-    let monitor = match pet.current_monitor()? {
-        Some(current) => Some(current),
-        None => pet.primary_monitor()?,
-    };
-    let Some(monitor) = monitor else {
-        return Ok(());
-    };
-    let area = monitor.work_area();
-    let left = area.position.x;
-    let top = area.position.y;
-    let x = position.x.saturating_add(dx).clamp(left,
-        left + area.size.width.saturating_sub(size.width) as i32);
-    let y = position.y.saturating_add(dy).clamp(top,
-        top + area.size.height.saturating_sub(size.height) as i32);
-    if x != position.x || y != position.y {
-        pet.set_position(PhysicalPosition::new(x, y))?;
+#[tauri::command]
+fn pet_ready(app: AppHandle) {
+    let _ = app.emit_to("main", "pet-ready", ());
+}
+
+#[tauri::command]
+fn pet_mask(state: tauri::State<'_, Companion>, mask: Vec<u8>) -> Result<(), String> {
+    companion::update_mask(&state, mask)
+}
+
+fn visibility(app: &AppHandle, show: bool) {
+    if let Some(pet) = app.get_webview_window("pet") {
+        let state = app.state::<Companion>();
+        // The workspace webview may be suspended while its window is hidden.
+        let result = if show {
+            if let Ok(pos) = pet.outer_position() {
+                let _ = companion::clamp(&pet, pos);
+            }
+            pet.show()
+        } else {
+            pet.hide()
+        };
+        if result.is_ok() {
+            state.visible.store(show, Ordering::Relaxed);
+        }
+        let action = if show { "show-pet" } else { "hide-pet" };
+        let _ = app.emit_to("main", "panel", action);
     }
-    Ok(())
+}
+
+#[tauri::command]
+fn hide_pet(app: AppHandle) {
+    visibility(&app, false);
 }
 
 #[tauri::command]
 fn nudge(app: AppHandle, dx: i32, dy: i32) -> Result<(), String> {
     let pet = app.get_webview_window("pet").ok_or("Pet unavailable")?;
-    clamp(&pet, dx.clamp(-80, 80), dy.clamp(-80, 80)).map_err(|err| err.to_string())
+    let pos = pet.outer_position().map_err(|err| err.to_string())?;
+    let target = PhysicalPosition::new(
+        pos.x.saturating_add(dx.clamp(-80, 80)),
+        pos.y.saturating_add(dy.clamp(-80, 80)),
+    );
+    companion::clamp(&pet, target).map_err(|err| err.to_string())
 }
 
 #[tauri::command]
-fn configure_pet(app: AppHandle, size: String, hidden: bool, on_top: bool) -> Result<(), String> {
+fn configure_pet(app: AppHandle, size: String, hidden: bool, on_top: bool) -> Result<bool, String> {
     let pet = app.get_webview_window("pet").ok_or("Pet unavailable")?;
     let side: f64 = match size.as_str() {
         "small" => 88., "medium" => 128., "large" => 180.,
         _ => return Err("Unknown size".into()),
     };
     let update = || -> tauri::Result<()> {
+        if hidden {
+            pet.hide()?;
+        }
         pet.set_size(LogicalSize::new(side, side))?;
         pet.set_always_on_top(on_top)?;
-        clamp(&pet, 0, 0)?;
-        if hidden { pet.hide() } else { pet.show() }
+        companion::clamp(&pet, pet.outer_position()?)?;
+        if !hidden {
+            pet.show()?;
+        }
+        Ok(())
     };
-    update().map_err(|err| err.to_string())
+    update().map_err(|err| err.to_string())?;
+    let state = app.state::<Companion>();
+    state.visible.store(!hidden, Ordering::Relaxed);
+    Ok(state.shortcut_unavailable.load(Ordering::Relaxed))
 }
 
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_global_shortcut::Builder::new()
-            .with_handler(|app, _, event| {
-                if event.state == ShortcutState::Pressed { open(app, "launcher"); }
-            }).build())
-        .invoke_handler(tauri::generate_handler![launch, dismiss, configure_pet, nudge, security::credential, security::open_google_consent])
+        .manage(Companion::default())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![
+            launch, dismiss, configure_pet, nudge, pet_ready, pet_mask, hide_pet,
+            security::credential, security::open_google_consent
+        ])
         .setup(|app| {
             let menu = MenuBuilder::new(app)
                 .text("reopen", "Reopen")
@@ -93,29 +123,45 @@ pub fn run() {
                 .tooltip("Pebble")
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id().as_ref() {
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        if let Some(pet) = app.get_webview_window("pet") {
+                            companion::save(&pet);
+                        }
+                        let _ = app.global_shortcut().unregister_all();
+                        app.exit(0);
+                    }
+                    "visibility" => {
+                        let visible = app.state::<Companion>().visible.load(Ordering::Relaxed);
+                        visibility(app, !visible);
+                    }
                     "active" => open(app, "active"),
                     "reopen" => open(app, "reopen"),
                     key => { let _ = app.emit_to("main", "panel", key); }
                 })
                 .build(app)?;
-            if let Err(err) = app.global_shortcut().register("CommandOrControl+Shift+Space") {
-                eprintln!("Shortcut unavailable, use the tray instead: {err}");
+            if app.global_shortcut().on_shortcut("CommandOrControl+Shift+Space", |app, _, e| {
+                if e.state == ShortcutState::Pressed { open(app, "launcher"); }
+            }).is_err() {
+                eprintln!("Launcher shortcut unavailable, use the tray instead");
+            }
+            if app.global_shortcut().on_shortcut("Ctrl+Shift+P", |app, _, e| {
+                if e.state == ShortcutState::Pressed { visibility(app, true); }
+            }).is_err() {
+                app.state::<Companion>().shortcut_unavailable.store(true, Ordering::Relaxed);
             }
             if let Some(pet) = app.get_webview_window("pet") {
-                let handle = pet.clone();
-                pet.on_window_event(move |event| {
-                    if matches!(event, WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. }) {
-                        let _ = clamp(&handle, 0, 0);
-                    }
-                });
+                companion::start(pet);
             }
             Ok(())
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.hide();
+                if window.label() == "pet" {
+                    visibility(window.app_handle(), false);
+                } else {
+                    let _ = window.hide();
+                }
             }
         })
         .run(tauri::generate_context!())

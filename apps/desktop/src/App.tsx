@@ -260,7 +260,8 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
     view(task)
   }
   const error = useDesktop(prefs, pose, pet, (action) => {
-    if (action === 'visibility') set((old) => ({ ...old, hidden: !old.hidden }))
+    if (action === 'hide-pet') patch({ hidden: true })
+    if (action === 'show-pet') patch({ hidden: false, ready: true })
     if (action === 'plain') set((old) => ({ ...old, plain: !old.plain }))
     if (action === 'active') activity('Active')
     if (action === 'launcher') launcher()
@@ -483,6 +484,11 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                   Settings
                 </button>
               </nav>
+              {isTauri() && prefs.ready && (
+                <button onClick={() => patch({ hidden: !prefs.hidden })}>
+                  {prefs.hidden ? 'Show on screen' : 'Remove from screen'}
+                </button>
+              )}
               <button className="shortcut" onClick={launcher}>
                 <Command /> ⇧ Space <span>Launcher</span>
               </button>
