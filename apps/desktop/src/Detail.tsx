@@ -2,7 +2,7 @@ import { apiNotice } from './api'
 import { useEffect, useRef, useState } from 'react'
 import {
   CalendarDays,
-  Check,
+  ShieldCheck,
   ChevronRight,
   Copy,
   LockKeyhole,
@@ -69,7 +69,15 @@ function Evidence({ brief, live }: { brief: MeetingBrief; live: boolean }) {
   )
 }
 
-function Draft({ task, initial, runner }: { task: Task; initial: PrivateDraft; runner: SampleRunner }) {
+function Draft({
+  task,
+  initial,
+  runner,
+}: {
+  task: Task
+  initial: PrivateDraft
+  runner: SampleRunner
+}) {
   const [draft, set] = useState(task.edit ?? initial)
   const [notice, say] = useState('')
   const [discard, confirm] = useState(false)
@@ -196,82 +204,91 @@ function Result({ task, runner }: { task: Task; runner: SampleRunner }) {
   const b = task.brief!
   return (
     <>
-      <section className="facts">
-        <h3>
-          <History />
-          Last decision
-        </h3>
-        <p>{b.last_decision?.statement ?? 'Unknown without email context.'}</p>
-        <h3>
-          <ListChecks />
-          Commitments
-        </h3>
-        {b.commitments.length === 0 && <p>Unknown without email context.</p>}
-        {b.commitments.map((c) => (
-          <p key={c.deliverable}>
-            {c.owner ?? 'Owner unknown'} · {c.deliverable} · {c.due_date ?? 'No date confirmed'}
-          </p>
-        ))}
-        <h3>
-          <Lightbulb />
-          Suggested agenda
-        </h3>
-        {b.suggested_agenda.length ? (
-          b.suggested_agenda.map((a) => <p key={a}>{a}</p>)
-        ) : (
-          <p>No suggestions available.</p>
-        )}
-        <h3>
-          <CircleHelp />
-          Missing context
-        </h3>
-        {!task.remote && task.events.some((e) => e.display_key === 'job.calendar') && (
-          <p>Only the narrower calendar request was completed. Email remains unverified.</p>
-        )}
-        <p>
-          {b.missing_context.join(' ') ||
-            (task.remote?.live
-              ? 'Metadata only. Email bodies and event descriptions were not used.'
-              : 'No gaps in the selected sample sources.')}
-        </p>
-        {task.remote &&
-          runner instanceof ApiRunner &&
-          task.job.state === 'partial' &&
-          (task.sample === 'revoked-gmail' || task.remote.live) &&
-          !task.remote.pending &&
-          (task.remote.calendarOnly ? (
-            <p role="status">
-              {task.remote.live
-                ? 'Calendar only accepted by the server. The result remains partial.'
-                : 'Calendar only accepted on this device. The result remains partial.'}
+      <div className="results">
+        <section className="facts">
+          <h2>
+            <ShieldCheck /> Verified Evidence
+          </h2>
+          <h3>
+            <History />
+            Last decision
+          </h3>
+          <p>{b.last_decision?.statement ?? 'Unknown without email context.'}</p>
+          <h3>
+            <ListChecks />
+            Commitments
+          </h3>
+          {b.commitments.length === 0 && <p>Unknown without email context.</p>}
+          {b.commitments.map((c) => (
+            <p key={c.deliverable}>
+              {c.owner ?? 'Owner unknown'} · {c.deliverable} · {c.due_date ?? 'No date confirmed'}
             </p>
-          ) : task.remote.live && !runner.live ? (
-            <p>Select Live Google Workspace to continue this job.</p>
-          ) : (
-            <>
-              <Consent
-                api={runner.workspace}
-                recovery={{
-                  account: task.remote.live
-                    ? b.evidence.find((source) => source.kind === 'calendar')!.account
-                    : task.inputs.account,
-                  job: task.job.job_id,
-                  retry: (authorization) => runner.retryGmail(task, authorization),
-                }}
-              />
-              <button onClick={() => runner.acceptCalendar(task)}>Finish with calendar only</button>
-            </>
           ))}
-        {!task.remote && task.job.state === 'partial' && (
-          <div className="buttons">
-            <button onClick={() => runner.recover(task, 'reconnect')}>Reconnect</button>
-            <button onClick={() => runner.recover(task, 'calendar')}>Finish with calendar only</button>
-            <small>Reconnection is simulated locally.</small>
-          </div>
-        )}
-      </section>
-      <Evidence brief={b} live={!!task.remote?.live} />
-      {b.draft && <Draft task={task} runner={runner} initial={b.draft} />}
+          <h3>
+            <Lightbulb />
+            Suggested agenda
+          </h3>
+          {b.suggested_agenda.length ? (
+            b.suggested_agenda.map((a) => <p key={a}>{a}</p>)
+          ) : (
+            <p>No suggestions available.</p>
+          )}
+          <h3>
+            <CircleHelp />
+            Missing context
+          </h3>
+          {!task.remote && task.events.some((e) => e.display_key === 'job.calendar') && (
+            <p>Only the narrower calendar request was completed. Email remains unverified.</p>
+          )}
+          <p>
+            {b.missing_context.join(' ') ||
+              (task.remote?.live
+                ? 'Metadata only. Email bodies and event descriptions were not used.'
+                : 'No gaps in the selected sample sources.')}
+          </p>
+          {task.remote &&
+            runner instanceof ApiRunner &&
+            task.job.state === 'partial' &&
+            (task.sample === 'revoked-gmail' || task.remote.live) &&
+            !task.remote.pending &&
+            (task.remote.calendarOnly ? (
+              <p role="status">
+                {task.remote.live
+                  ? 'Calendar only accepted by the server. The result remains partial.'
+                  : 'Calendar only accepted on this device. The result remains partial.'}
+              </p>
+            ) : task.remote.live && !runner.live ? (
+              <p>Select Live Google Workspace to continue this job.</p>
+            ) : (
+              <>
+                <Consent
+                  api={runner.workspace}
+                  recovery={{
+                    account: task.remote.live
+                      ? b.evidence.find((source) => source.kind === 'calendar')!.account
+                      : task.inputs.account,
+                    job: task.job.job_id,
+                    retry: (authorization) => runner.retryGmail(task, authorization),
+                  }}
+                />
+                <button onClick={() => runner.acceptCalendar(task)}>
+                  Finish with calendar only
+                </button>
+              </>
+            ))}
+          {!task.remote && task.job.state === 'partial' && (
+            <div className="buttons">
+              <button onClick={() => runner.recover(task, 'reconnect')}>Reconnect</button>
+              <button onClick={() => runner.recover(task, 'calendar')}>
+                Finish with calendar only
+              </button>
+              <small>Reconnection is simulated locally.</small>
+            </div>
+          )}
+          <Evidence brief={b} live={!!task.remote?.live} />
+        </section>
+        {b.draft && <Draft task={task} runner={runner} initial={b.draft} />}
+      </div>
       {task.discarded && <p role="status">Draft discarded. Nothing sent.</p>}
     </>
   )
@@ -293,12 +310,14 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
         <>
           <p className={task.remote.error ? 'network-status' : ''} role="status">
             {task.remote.error && task.remote.error + ' · '}Last confirmed update{' '}
-            {task.remote.confirmed ? new Date(task.remote.confirmed).toLocaleString() : 'unavailable'}
+            {task.remote.confirmed
+              ? new Date(task.remote.confirmed).toLocaleString()
+              : 'unavailable'}
           </p>
           {task.remote.conflict && (
             <p role="alert">
-              Server rejected {task.remote.conflict}. Review the current job ({state}) before choosing
-              another action.
+              Server rejected {task.remote.conflict}. Review the current job ({state}) before
+              choosing another action.
             </p>
           )}
           {task.remote.error && !blocked && (
@@ -306,8 +325,8 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
           )}
           {blocked && !task.remote.submitted && (
             <p role="alert">
-              The server job is not confirmed. It may still be running. Contact support to locate and
-              stop it.
+              The server job is not confirmed. It may still be running. Contact support to locate
+              and stop it.
             </p>
           )}
           {blocked &&
@@ -387,11 +406,6 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
           )}
         </>
       )}
-      {task.brief && <Result task={task} runner={runner} />}
-      {state === 'stopped' && <p>Stopped. No further steps will run. Nothing was sent.</p>}
-      {state === 'failed' && (
-        <p>Could not verify or save the sample. Check local storage and try again.</p>
-      )}
       <div className="buttons">
         {!blocked && !task.remote?.pending && state === 'running' && (
           <button onClick={() => runner.pause(task)}>
@@ -424,13 +438,15 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
         <h3>Progress timeline</h3>
         {!events.length && (
           <p>
-            {task.remote?.submitted ? 'Snapshot loaded. No new events.' : 'Waiting for confirmation…'}
+            {task.remote?.submitted
+              ? 'Snapshot loaded. No new events.'
+              : 'Waiting for confirmation…'}
           </p>
         )}
         <ol>
           {events.map((event) => (
-            <li key={event.sequence}>
-              <Check />
+            <li key={event.sequence} aria-current={event === events.at(-1) ? 'step' : undefined}>
+              <span className="milestone">{event.sequence}</span>
               {task.remote && event.type === 'completed'
                 ? 'Server reported completion'
                 : (steps[event.display_key] ?? event.display_key)}
@@ -442,6 +458,11 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
         </ol>
         {task.rejected > 0 && <small>Ignored a late result from the previous meeting.</small>}
       </section>
+      {task.brief && <Result task={task} runner={runner} />}
+      {state === 'stopped' && <p>Stopped. No further steps will run. Nothing was sent.</p>}
+      {state === 'failed' && (
+        <p>Could not verify or save the sample. Check local storage and try again.</p>
+      )}
     </>
   )
 }

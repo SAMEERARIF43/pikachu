@@ -20,7 +20,7 @@ export const defaults = {
   onTop: true,
   ready: false,
 }
-export type Preferences = typeof defaults
+export type Preferences = typeof defaults & { light?: boolean }
 const storageKey = 'pebble.preferences'
 export function readPrefs(): Preferences {
   try {
@@ -44,6 +44,7 @@ export function readPrefs(): Preferences {
           ? values.size
           : defaults.size,
       onTop: typeof values.onTop === 'boolean' ? values.onTop : defaults.onTop,
+      ...(typeof values.light === 'boolean' ? { light: values.light } : {}),
       ready: typeof values.ready === 'boolean' ? values.ready : defaults.ready,
     }
   } catch {
