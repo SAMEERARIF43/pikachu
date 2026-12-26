@@ -47,6 +47,9 @@ Start these items in parallel with synthetic development. Resolve access, privac
 
 ### Track B — Persist and replay synthetic jobs
 
+- [x] Compare all four fixture submissions on the [integration branch](https://github.com/SAMEERARIF43/pikachu/pull/21) at `5ecbc3c` and the existing service at `5da7484`. See the [run results and recovery checks](history/2026-12-26_sprint3-synthetic.md).
+- [ ] Resolve the ledger regression on the integration branch before merging it. At `5ecbc3c` the API rejects the default database configuration, the worker ignores the configured database and all four POST receipts fail the shared Job schema. Preserve the separate activity database.
+- [ ] Confirm the initial cursor behavior with Developer A. The existing service commits the queued event at sequence 1. The Sprint 3 request expects 0 on the receipt.
 - [ ] Implement authenticated FastAPI `POST /v1/jobs`, `GET /v1/jobs` and `GET /v1/jobs/{id}`. Enforce account ownership, unique scoped `request_key` values and conflict handling for changed payloads.
 - [ ] Choose SQLite or PostgreSQL for the durable job queue. Commit job and dispatch records before receipt. Run the Northwind worker with checkpoints, bounded retries and recovery of interrupted work.
 - [ ] Implement `GET /v1/jobs/{id}/events` with ordered per-job SSE IDs, `Last-Event-ID` replay and an explicit expired-cursor response. Persist each state change and its event atomically.
