@@ -68,6 +68,10 @@ Per the Revised plan's own instructions: don't rebuild what's working. Before ei
 ## 4. Developer B — Backend / API / AI / Integrations
 
 ### Sprint 3 (Days 8–14) — Durable synthetic core
+
+- [x] Compare the four fixture submissions on the integration branch and the existing service on `main`. [Run results and recovery checks](../history/2026-12-26_sprint3-synthetic.md).
+- [ ] Resolve the ledger regression on `5ecbc3c`. The API rejects the default database configuration, the worker ignores the configured database, and all four POST receipts fail the shared Job schema. Preserve the separate activity database.
+- [ ] Confirm the initial cursor behavior with Developer A. The existing service commits the queued event at sequence 1. The Sprint 3 request expects 0 on the receipt.
 - [ ] `POST /v1/jobs`, `GET /v1/jobs`, `GET /v1/jobs/{id}` — authenticated, account-owned, unique scoped `request_key`, conflict handling on changed payloads.
 - [ ] Durable job queue (SQLite or Postgres); commit job/dispatch records before receipt; Northwind worker with checkpoints, bounded retries, interrupted-work recovery.
 - [ ] `GET /v1/jobs/{id}/events` — ordered per-job SSE ids, `Last-Event-ID` replay, explicit expired-cursor response; persist state+event atomically.
