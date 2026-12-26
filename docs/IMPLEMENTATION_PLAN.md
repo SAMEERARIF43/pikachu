@@ -89,9 +89,17 @@ These six phases are planned in order, one feature PR per phase. Each PR records
 
 ### Phase 2 — Local Daily Activity Tracker & End-of-Day Coach
 
-- **Scope and dependency** — `services/api/` and `apps/desktop/`. Depends on the Phase 1 privacy controls and the v1 worker and SQLite WAL ledger. Keep capture and coaching local.
-- **Deliverables** — Add an opt-in active-window and AFK watcher with a local SQLite WAL store for coarse activity intervals. Apply a mandatory blocklist before capture and auto-pause on password managers, banking, incognito and DRM-protected contexts. Pause if the context cannot be classified. Provide a one-click **Privacy Pause** and hard delete. Schedule an end-of-day local worker recap with workflow improvement suggestions grounded in retained activity. Avoid recording screenshots, keystrokes, document content or raw window titles.
-- **Acceptance** — Exercise blocked and unknown contexts, AFK intervals and Privacy Pause with test inputs. Confirm no activity is written while paused and no capture or coach traffic leaves the machine. Delete activity and derived recaps, then verify they are absent after restart and excluded from later recaps. Test the schedule across restart and confirm the worker publishes at most one recap per scheduled day.
+- **Scope and dependency** — `services/api/` and `apps/desktop/`. Use the Phase 1 companion controls and the v1 worker and SQLite WAL ledger. Keep capture and coaching local.
+- **Capture** — Add an opt-in active-window and AFK watcher. Before recording any interval or deriving a label, check **Privacy Pause** and apply the mandatory privacy blocklist. Auto-pause for password managers, banking, incognito sessions, DRM-protected content and any context the watcher cannot classify. Never capture raw window titles, full URLs, paths, query strings, fragments, screenshots, keystrokes or document content.
+- **Sanitized context labels** — Keep labels off by default, with a separate opt-in from activity tracking. Only after the privacy checks pass may the watcher attach a base domain such as `github.com` or `youtube.com`, or an exact allowlisted workspace or project name, to a coarse activity interval. Use structured domain or workspace metadata. If a permitted context lacks a safe label, store the interval without one.
+- **Controls and coaching** — Provide one-click Privacy Pause and hard delete. Schedule a local end-of-day recap with workflow suggestions grounded in retained activity.
+
+**Acceptance checks**
+
+- [ ] Test AFK intervals, manual pause and every blocked or unknown context with labels enabled. Confirm the watcher skips label derivation and writes no activity during a pause.
+- [ ] Toggle labels off → on → off while tracking stays enabled. Verify only intervals recorded during opt-in receive labels. Check that restarting preserves the final setting and enabling labels never backfills previous intervals.
+- [ ] Use synthetic subdomains, paths, query strings, titles and unlisted project names with distinctive markers. Inspect SQLite, logs and recaps for leaks. Only the base domain or an allowlisted name may appear as a label. Confirm capture and coaching generate zero outbound traffic.
+- [ ] Hard-delete activity and derived recaps. Verify they remain absent after restart and are excluded from later recaps. Restart across the scheduled run and confirm at most one recap per day.
 
 ### Phase 3 — Offline Hands-Free Voice (“Hey Pebble”)
 
