@@ -25,6 +25,7 @@ from .db import Database, Event, Job, uid
 from .google import GoogleConfig, GoogleReader
 from .ledger import apply, get_artifact, owned, snapshot, submit
 from .limits import bound, require_enabled, validate_limits
+from .playbooks import Snapshot, playbook_routes
 from .protocol import Command, Owner, Problem, Submit
 from .voice import voice_routes
 from .workspace import digest, unconfigured, workspace_routes
@@ -116,6 +117,7 @@ def create_app(
     active_limit: int | None = None,
     google: GoogleReader | None = None,
     voice_factory=None,
+    uia_snapshot: Snapshot | None = None,
 ):
     @asynccontextmanager
     async def lifespan(app):
@@ -218,11 +220,20 @@ def create_app(
                 "edit_draft": "draft.patch",
                 "configure_tracking": "activity.settings",
                 "clear_activity": "activity.delete",
+                "teach": "playbook.start",
+                "record_step": "playbook.record",
+                "cancel_teaching": "playbook.cancel",
+                "finish_teaching": "playbook.compile",
+                "edit_book": "playbook.edit",
+                "delete_book": "playbook.delete",
+                "dry_run": "playbook.preview",
             }.get(getattr(request.scope.get("route"), "name", None))
             if event_name and response.status_code < 400:
                 audit(event_name, owner=getattr(request.state, "owner", None))
                 if event_name == "activity.settings":
                     await run_in_threadpool(app.state.voice.privacy_changed, owner)
+                if event_name in ("activity.settings", "activity.delete"):
+                    await run_in_threadpool(app.state.invalidate_recordings, owner)
         finally:
             request_deadline.reset(deadline_marker)
             request_id.reset(marker)
@@ -313,6 +324,7 @@ def create_app(
             return get_artifact(session, request.state.owner, artifact_id)
 
     activity_routes(app, db)
+    playbook_routes(app, db, uia_snapshot)
     voice_routes(app, db, active_limit, voice_factory)
     workspace_routes(app, db, google, session_owners)
     return app

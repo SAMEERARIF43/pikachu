@@ -248,3 +248,11 @@ class Recap(ActivityScope, Base):
     active_minutes: Mapped[int]
     afk_minutes: Mapped[int]
     suggestion: Mapped[str]
+
+
+class Playbook(Base):
+    __tablename__ = "playbooks"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    user_id: Mapped[str] = mapped_column(index=True)
+    workspace_id: Mapped[str]
+    document: Mapped[dict] = mapped_column(JSON)
