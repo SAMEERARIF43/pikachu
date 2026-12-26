@@ -89,13 +89,116 @@
               "$ref": "#/definitions/UIATarget"
             },
             "action": {
-              "type": "string",
-              "enum": [
-                "invoke",
-                "toggle",
-                "select",
-                "focus"
+              "const": "focus",
+              "type": "string"
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "target",
+            "action"
+          ],
+          "properties": {
+            "target": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/UIATarget"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "control_type"
+                  ],
+                  "properties": {
+                    "control_type": {
+                      "type": "string",
+                      "enum": [
+                        "Button",
+                        "MenuItem"
+                      ]
+                    }
+                  }
+                }
               ]
+            },
+            "action": {
+              "const": "invoke",
+              "type": "string"
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "target",
+            "action"
+          ],
+          "properties": {
+            "target": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/UIATarget"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "control_type"
+                  ],
+                  "properties": {
+                    "control_type": {
+                      "type": "string",
+                      "enum": [
+                        "CheckBox"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "action": {
+              "const": "toggle",
+              "type": "string"
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "target",
+            "action"
+          ],
+          "properties": {
+            "target": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/UIATarget"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "control_type"
+                  ],
+                  "properties": {
+                    "control_type": {
+                      "type": "string",
+                      "enum": [
+                        "ListItem",
+                        "TabItem",
+                        "ComboBox"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "action": {
+              "const": "select",
+              "type": "string"
             }
           }
         },
@@ -109,7 +212,26 @@
           ],
           "properties": {
             "target": {
-              "$ref": "#/definitions/UIATarget"
+              "allOf": [
+                {
+                  "$ref": "#/definitions/UIATarget"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "control_type"
+                  ],
+                  "properties": {
+                    "control_type": {
+                      "type": "string",
+                      "enum": [
+                        "Edit",
+                        "ComboBox"
+                      ]
+                    }
+                  }
+                }
+              ]
             },
             "action": {
               "const": "set_value",

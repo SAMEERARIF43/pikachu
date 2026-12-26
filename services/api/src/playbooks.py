@@ -65,25 +65,12 @@ def ensure_private(session, owner):
     return tracking.generation if tracking else None
 
 
-def check_action(step):
-    supported = {
-        "set_value": {"Edit", "ComboBox"},
-        "toggle": {"CheckBox"},
-        "select": {"ListItem", "TabItem", "ComboBox"},
-        "invoke": {"Button", "MenuItem"},
-    }
-    controls = supported.get(step["action"])
-    if controls and step["target"]["control_type"] not in controls:
-        raise invalid()
-
-
 def compile_book(book_id, version, name, steps):
     document = {"playbook_id": book_id, "version": version, "name": name, "steps": steps}
     if not VALIDATORS["Playbook"].is_valid(document):
         raise invalid()
     types = {}
     for step in steps:
-        check_action(step)
         slot = step.get("slot")
         if slot and types.setdefault(slot["name"], slot["type"]) != slot["type"]:
             raise invalid()
@@ -195,7 +182,6 @@ def playbook_routes(app, db, snapshot: Snapshot | None):
                 raise Problem(403, "Recording blocked.", "Check privacy and restart teaching.")
             if len(recording.steps) >= 100 or not VALIDATORS["UIAStep"].is_valid(body.step):
                 raise invalid()
-            check_action(body.step)
             recording.steps.append(body.step)
             return {"count": len(recording.steps)}
 

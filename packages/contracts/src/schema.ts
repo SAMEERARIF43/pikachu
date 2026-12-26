@@ -100,9 +100,17 @@ const VariableSlot = record({
   type: choices("string", "integer", "boolean"),
 });
 const target = ref("UIATarget", UIATarget);
+const controls = <const C extends Static<typeof UIATarget>["control_type"][]>(...types: C) =>
+  T.Intersect([target, T.Object({ control_type: choices(...types) })]);
 const UIAStep = T.Union([
-  record({ target, action: choices("invoke", "toggle", "select", "focus") }),
-  record({ target, action: T.Literal("set_value"), slot: ref("VariableSlot", VariableSlot) }),
+  record({ target, action: T.Literal("focus") }),
+  record({ target: controls("Button", "MenuItem"), action: T.Literal("invoke") }),
+  record({ target: controls("CheckBox"), action: T.Literal("toggle") }),
+  record({ target: controls("ListItem", "TabItem", "ComboBox"), action: T.Literal("select") }),
+  record({
+    target: controls("Edit", "ComboBox"), action: T.Literal("set_value"),
+    slot: ref("VariableSlot", VariableSlot),
+  }),
 ]);
 const identity = { playbook_id: id, version: positive };
 const bounds = { minItems: 1, maxItems: 100 };

@@ -36,3 +36,22 @@ test("dry runs cannot claim execution or preapprove edits", () => {
   for (const change of [{ resolution: "executed" }, { requires_approval: false }])
     assert.throws(() => parse("DryRunPreview", { ...preview, steps: [{ ...item, ...change }] }));
 });
+
+test("the shared contract enforces compatible UIA actions before recording or preview", () => {
+  for (const [action, control_type] of [
+    ["invoke", "MenuItem"], ["select", "ListItem"], ["toggle", "CheckBox"], ["focus", "Edit"],
+  ]) parse("UIAStep", { target: { ...target, control_type }, action });
+  for (const invalid of [
+    { target, action: "toggle" },
+    { target, action: "invoke" },
+    { target, action: "select" },
+    { ...step, target: { ...target, control_type: "Button" } },
+  ]) {
+    assert.throws(() => parse("UIAStep", invalid));
+    assert.throws(() => parse("Playbook", { ...book, steps: [invalid] }));
+    assert.throws(() => parse("DryRunPreview", {
+      playbook_id: "demo", version: 1, state: "ready",
+      steps: [{ step: invalid, resolution: "resolved", requires_approval: true }],
+    }));
+  }
+});
