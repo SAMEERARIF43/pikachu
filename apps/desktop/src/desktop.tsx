@@ -2,7 +2,8 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen, emitTo } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useRef, useState } from 'react'
-import { Sprout } from 'lucide-react'
+import { petMask } from './petMask'
+import { Sprout, X } from 'lucide-react'
 import { pebble, pack, PetView, type Pose } from './Pet'
 
 import { readLibrary } from './importPet'
@@ -52,7 +53,12 @@ export function readPrefs(): Preferences {
   }
 }
 
-export function useDesktop(prefs: Preferences, pose: Pose, pet: Pet, panel: (action: string) => void) {
+export function useDesktop(
+  prefs: Preferences,
+  pose: Pose,
+  pet: Pet,
+  panel: (action: string) => void,
+) {
   const callback = useRef(panel)
   callback.current = panel
   const [error, setError] = useState('')
@@ -66,11 +72,15 @@ export function useDesktop(prefs: Preferences, pose: Pose, pet: Pet, panel: (act
   const { size, ready, hidden, onTop } = prefs
   useEffect(() => {
     if (isTauri())
-      void invoke('configure_pet', {
+      void invoke<boolean>('configure_pet', {
         size,
         hidden: hidden || !ready,
         onTop,
-      }).catch(() => setError('Could not update the floating pet.'))
+      })
+        .then((conflict) => {
+          if (conflict) setError('Ctrl+Shift+P unavailable. Use Hide/Show Pet in the tray.')
+        })
+        .catch(() => setError('Could not update the floating pet.'))
   }, [size, ready, hidden, onTop])
   useEffect(() => {
     if (!isTauri()) return
@@ -103,46 +113,83 @@ export function FloatingPet() {
   })
   const start = useRef<[number, number] | null>(null)
   const dragging = useRef(false)
+  const surface = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const root = surface.current
+    if (!root || !isTauri()) return
+    let generation = 0
+    function refresh() {
+      const request = ++generation
+      void petMask(root!)
+        .then((mask) => {
+          if (request === generation) return invoke('pet_mask', { mask })
+        })
+        .catch(() => console.warn('Could not refresh companion hit area.'))
+    }
+    const observer = new ResizeObserver(refresh)
+    observer.observe(root)
+    return () => {
+      generation++
+      observer.disconnect()
+    }
+  }, [pet, pose, prefs])
   useEffect(() => {
     if (!isTauri()) return
     const ready = listen<State>('appearance', (e) => update(e.payload))
-    void ready.then(() => emitTo('main', 'pet-ready'))
+    void ready.then(() => invoke('pet_ready'))
     return () => {
       void ready.then((remove) => remove())
     }
   }, [])
   return (
-    <button
-      className={'floating' + (prefs.reduced ? ' reduced' : '')}
-      aria-label={'Open ' + prefs.name}
-      onPointerDown={(e) => {
-        dragging.current = false
-        start.current = [e.screenX, e.screenY]
-        e.currentTarget.setPointerCapture(e.pointerId)
-      }}
-      onPointerMove={(e) => {
-        if (!start.current || !e.buttons || !isTauri()) return
-        const [x, y] = start.current
-        if (Math.hypot(e.screenX - x, e.screenY - y) > 4) {
+    <div className="pet-surface" ref={surface}>
+      <button
+        className={'floating' + (prefs.reduced ? ' reduced' : '')}
+        aria-label={'Open ' + prefs.name}
+        onPointerDown={(e) => {
+          dragging.current = false
+          start.current = [e.screenX, e.screenY]
+          e.currentTarget.setPointerCapture(e.pointerId)
+        }}
+        onPointerMove={(e) => {
+          if (!start.current || !e.buttons || !isTauri()) return
+          const [x, y] = start.current
+          if (Math.hypot(e.screenX - x, e.screenY - y) > 4) {
+            start.current = null
+            dragging.current = true
+            e.currentTarget.releasePointerCapture(e.pointerId)
+            void getCurrentWindow().startDragging()
+          }
+        }}
+        onPointerUp={() => {
           start.current = null
-          dragging.current = true
-          void getCurrentWindow().startDragging()
-        }
-      }}
-      onPointerUp={() => {
-        start.current = null
-      }}
-      onClick={() => {
-        if (!dragging.current && isTauri()) void invoke('launch')
-      }}
-    >
-      {prefs.plain ? <Sprout className="plain" /> : <PetView pet={pet} pose={pose} {...prefs} />}
-    </button>
+        }}
+        onClick={() => {
+          if (!dragging.current && isTauri()) void invoke('launch')
+        }}
+      >
+        {prefs.plain ? <Sprout className="plain" /> : <PetView pet={pet} pose={pose} {...prefs} />}
+      </button>
+      <button
+        className="remove-pet"
+        aria-label="Remove from screen"
+        title="Hide Pebble"
+        onClick={() => {
+          if (isTauri()) void invoke('hide_pet')
+        }}
+      >
+        <X />
+      </button>
+    </div>
   )
 }
 
 // Restricted to the main window. No credential ever travels over pet events.
-export async function credential(base: string, operation: 'save' | 'load' | 'forget', token?: string) {
+export async function credential(
+  base: string,
+  operation: 'save' | 'load' | 'forget',
+  token?: string,
+) {
   if (!isTauri()) throw Error('Native secure storage unavailable')
   return invoke<string | null>('credential', { base, operation, token: token ?? null })
 }

@@ -1272,3 +1272,39 @@ kbd {font: 12px DM; border: 1px solid var(--edge); border-radius: 5px; padding: 
   .frame .brand > svg {width: 27px; height: 27px}
   .frame .tools button {padding-inline: 5px}
 }
+
+.pet-surface {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+}
+.pet-surface .floating {
+  display: grid;
+  grid-template: 100% / 100%;
+  place-items: center;
+}
+.pet-surface .floating .plain {
+  width: 56%;
+  height: 56%;
+}
+/* Keep the silhouette aligned with the native mask as poses change. */
+.pet-surface .floating :is(.pet, .image-pet) {
+  animation: none;
+}
+.pet-surface .remove-pet {
+  position: absolute;
+  top: 2%;
+  right: 2%;
+  width: clamp(24px, 20%, 32px);
+  aspect-ratio: 1;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: #192531;
+  color: white;
+}
+.pet-surface .remove-pet:hover:enabled {background: #37495b}
+.pet-surface .badge {
+  left: 2%;
+  right: auto;
+}
