@@ -19,16 +19,12 @@
       {
         "label": "pet", "title": "Pebble companion", "url": "index.html",
         "width": 128, "height": 128, "visible": false, "focus": false,
-        "focusable": false, "transparent": true, "decorations": false,
+        "focusable": false, "alwaysOnTop": true, "transparent": true, "decorations": false,
         "resizable": false, "shadow": false, "skipTaskbar": true, "acceptFirstMouse": true
       }
     ],
     "security": {
-      "capabilities": [
-        { "identifier": "local-events", "windows": ["main","pet"],
-          "permissions": ["core:event:allow-listen","core:event:allow-unlisten","core:event:allow-emit-to"] },
-        { "identifier": "pet-drag", "windows": ["pet"], "permissions": ["core:window:allow-start-dragging"] }
-      ],
+      "capabilities": ["workspace", "companion"],
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost http://localhost:* http://127.0.0.1:*; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'none'; worker-src 'none'"
     }
   },

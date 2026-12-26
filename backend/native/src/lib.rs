@@ -1,3 +1,6 @@
+mod companion;
+use companion::Companion;
+use std::sync::atomic::Ordering;
 mod placement;
 mod security;
 #[cfg(target_os = "linux")]
@@ -40,6 +43,46 @@ fn dismiss(app: AppHandle) {
     if let Some(panel) = app.get_webview_window("main") {
         let _ = panel.hide();
     }
+}
+
+#[tauri::command]
+fn pet_ready(app: AppHandle) {
+    let _ = app.emit_to("main", "pet-ready", ());
+}
+
+#[tauri::command]
+fn pet_mask(state: tauri::State<'_, Companion>, mask: Vec<u8>) -> Result<(), String> {
+    companion::update_mask(&state, mask)
+}
+
+fn visibility(app: &AppHandle, show: bool) {
+    if let Some(pet) = app.get_webview_window("pet") {
+        let state = app.state::<Companion>();
+        // The workspace webview may be suspended while its window is hidden.
+        let result = if show {
+            if let Ok(size) = pet.outer_size() {
+                let _ = position_pet(
+                    &pet,
+                    pet.state::<PositionStore>().last(),
+                    (size.width, size.height),
+                );
+            }
+            pet.show()
+        } else {
+            let _ = settle(&pet);
+            pet.hide()
+        };
+        if result.is_ok() {
+            state.visible.store(show, Ordering::Relaxed);
+        }
+        let action = if show { "show-pet" } else { "hide-pet" };
+        let _ = app.emit_to("main", "panel", action);
+    }
+}
+
+#[tauri::command]
+fn hide_pet(app: AppHandle) {
+    visibility(&app, false);
 }
 
 struct PositionStore {
@@ -218,7 +261,8 @@ fn nudge(app: AppHandle, dx: i32, dy: i32) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn configure_pet(app: AppHandle, size: String, hidden: bool, on_top: bool) -> Result<(), String> {
+fn configure_pet(app: AppHandle, size: String, hidden: bool, on_top: bool) -> Result<bool, String> {
+    let state = app.state::<Companion>();
     let pet = app.get_webview_window("pet").ok_or("Pet unavailable")?;
     let side: f64 = match size.as_str() {
         "small" => 88.,
@@ -231,7 +275,8 @@ fn configure_pet(app: AppHandle, size: String, hidden: bool, on_top: bool) -> Re
     if hidden {
         let saved = settle(&pet);
         pet.hide().map_err(err)?;
-        return saved;
+        state.visible.store(false, Ordering::Relaxed);
+        return saved.map(|_| state.shortcut_unavailable.load(Ordering::Relaxed));
     }
     let position = if visible && app.state::<PositionStore>().absolute {
         let p = pet.outer_position().map_err(err)?;
@@ -247,7 +292,8 @@ fn configure_pet(app: AppHandle, size: String, hidden: bool, on_top: bool) -> Re
     if !visible {
         pet.show().map_err(err)?;
     }
-    placed
+    state.visible.store(true, Ordering::Relaxed);
+    placed.map(|_| state.shortcut_unavailable.load(Ordering::Relaxed))
 }
 
 pub fn run() {
@@ -258,11 +304,15 @@ pub fn run() {
         std::env::set_var("GDK_BACKEND", "x11");
     }
     tauri::Builder::default()
+        .manage(Companion::default())
         .invoke_handler(tauri::generate_handler![
             launch,
             dismiss,
             configure_pet,
             nudge,
+            pet_ready,
+            pet_mask,
+            hide_pet,
             security::credential,
             security::open_google_consent
         ])
@@ -291,6 +341,10 @@ pub fn run() {
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "quit" => app.exit(0),
+                    "visibility" => {
+                        let visible = app.state::<Companion>().visible.load(Ordering::Relaxed);
+                        visibility(app, !visible);
+                    }
                     "active" => open(app, "active"),
                     "reopen" => open(app, "reopen"),
                     key => {
@@ -298,25 +352,45 @@ pub fn run() {
                     }
                 })
                 .build(app)?;
-            let shortcut = tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _, event| {
-                    if event.state == ShortcutState::Pressed {
-                        open(app, "launcher");
-                    }
-                })
-                .build();
-            // A missing X11 shortcut service must not prevent tray/pet startup.
-            if let Err(err) = app.handle().plugin(shortcut).and_then(|()| {
-                app.global_shortcut()
-                    .register("CommandOrControl+Shift+Space")
-                    .map_err(|err| tauri::Error::Anyhow(err.into()))
-            }) {
-                eprintln!("Shortcut unavailable, use the tray instead: {err}");
+            let shortcuts = tauri_plugin_global_shortcut::Builder::new().build();
+            if app.handle().plugin(shortcuts).is_ok() {
+                if app
+                    .global_shortcut()
+                    .on_shortcut("CommandOrControl+Shift+Space", |app, _, e| {
+                        if e.state == ShortcutState::Pressed {
+                            open(app, "launcher");
+                        }
+                    })
+                    .is_err()
+                {
+                    eprintln!("Launcher shortcut unavailable, use the tray instead");
+                }
+                if app
+                    .global_shortcut()
+                    .on_shortcut("Ctrl+Shift+P", |app, _, e| {
+                        if e.state == ShortcutState::Pressed {
+                            visibility(app, true);
+                        }
+                    })
+                    .is_err()
+                {
+                    app.state::<Companion>()
+                        .shortcut_unavailable
+                        .store(true, Ordering::Relaxed);
+                }
+            } else {
+                app.state::<Companion>()
+                    .shortcut_unavailable
+                    .store(true, Ordering::Relaxed);
             }
             let file = app.path().app_config_dir()?.join("pet-position-v1");
             let last = placement::read(&file).unwrap_or_else(|err| {
                 eprintln!("Could not restore pet position: {err}");
                 None
+            });
+            let last = last.or_else(|| {
+                let dir = app.path().app_local_data_dir().ok()?;
+                placement::read_legacy(&dir.join("pet-position"))
             });
             app.manage(PositionStore {
                 absolute: absolute_placement(),
@@ -324,7 +398,8 @@ pub fn run() {
                 last: Mutex::new(last),
             });
             if let Some(pet) = app.get_webview_window("pet") {
-                watch_position(pet)?;
+                watch_position(pet.clone())?;
+                companion::start(pet);
             }
             Ok(())
         })
@@ -332,7 +407,7 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 if window.label() == "pet" {
-                    let _ = window.emit_to("main", "panel", "hide");
+                    visibility(window.app_handle(), false);
                 } else {
                     let _ = window.hide();
                 }

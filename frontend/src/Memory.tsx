@@ -1,3 +1,4 @@
+import { apiNotice } from './api'
 import { useEffect, useState, useRef } from 'react'
 import type { Memory, Workspace } from './workspace'
 
@@ -20,8 +21,9 @@ export function MemoryPanel({ api }: { api: Workspace | undefined }) {
       .then((rows) => {
         if (!session.signal.aborted) set(rows)
       })
-      .catch(() => {
-        if (!session.signal.aborted) say('Memory service unavailable. No saved items could be loaded.')
+      .catch((error) => {
+        if (!session.signal.aborted)
+          say(apiNotice(error, 'Memory service unavailable. No saved items could be loaded.'))
       })
       .finally(() => {
         if (!session.signal.aborted) lock(false)
@@ -48,9 +50,9 @@ export function MemoryPanel({ api }: { api: Workspace | undefined }) {
           ? 'Memory forgotten. Existing briefs are unchanged.'
           : 'Forgotten on server. Local deletion record could not be saved.',
       )
-    } catch {
+    } catch (error) {
       set(items)
-      say('Could not confirm deletion. Try again.')
+      say(apiNotice(error, 'Could not confirm deletion. Try again.'))
     } finally {
       lock(false)
     }
@@ -73,8 +75,8 @@ export function MemoryPanel({ api }: { api: Workspace | undefined }) {
             say(editing ? 'Memory updated.' : 'Memory added.')
             reset()
             search('')
-          } catch {
-            say('Could not save memory. Your changes are still here.')
+          } catch (error) {
+            say(apiNotice(error, 'Could not save memory. Your changes are still here.'))
           } finally {
             lock(false)
           }

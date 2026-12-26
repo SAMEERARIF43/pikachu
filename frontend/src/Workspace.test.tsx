@@ -42,6 +42,7 @@ function service() {
       // Keep returning a stale list to exercise the T09 tombstone.
       return new Response(null, { status: 204 })
     }
+    if (path.startsWith('/v1/connections/authorizations/')) return Response.json({ status: 'connected' })
     if (path === '/v1/connections') {
       if (method === 'GET') return Response.json({ items: state.grants })
       const key: Service = data.service
@@ -317,7 +318,7 @@ it('preserves a failed server deletion and offers a retry', async () => {
   click('Back to activity')
   click('Delete job')
   click('Confirm delete')
-  await screen.findByText(/Could not confirm deletion/)
+  await screen.findByText('Service unavailable')
   expect(screen.getByRole('button', { name: /Northwind review/ })).toBeEnabled()
   api.state.fail = false
   click('Confirm delete')

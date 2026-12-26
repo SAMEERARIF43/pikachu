@@ -15,8 +15,9 @@ class Owner:
 
 
 class Problem(Exception):
-    def __init__(self, status: int, message: str, recovery: str):
+    def __init__(self, status: int, message: str, recovery: str, *, reason=None):
         super().__init__(message)
+        self.reason = reason
         self.status = status
         self.message = message
         self.recovery = recovery

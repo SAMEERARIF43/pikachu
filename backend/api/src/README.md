@@ -167,3 +167,241 @@ to verify live job submission, calendar_only and PATCH. Live Gmail recovery
 has to use the actual account, rather than the frozen runner's fixture
 account. Use the authorization-status route to distinguish decline and
 expiry. No live Google credentials are needed by the offline test suite.
+
+## Sprint 5 pilot controls
+
+Set the same limits in the API and worker environments. Startup rejects
+values outside the ranges below. The database bootstraps the daily usage
+and verification receipt tables on startup using the existing migration-free
+SQLite setup.
+
+| Backend variable | Default | Accepted range or behavior |
+| --- | --- | --- |
+| `PEBBLE_RUNNING_LIMIT` | 2 | 1–20 running jobs per user across workspaces |
+| `PEBBLE_UNFINISHED_LIMIT` | 20 | 1–500 unfinished jobs per user across workspaces |
+| `PEBBLE_DAILY_JOB_LIMIT` | 100 | 1–5,000 new jobs per user and workspace per UTC day |
+| `PEBBLE_DAILY_PROVIDER_LIMIT` | 500 | 1–50,000 Google HTTP attempts per user and workspace per UTC day |
+| `PEBBLE_API_TIMEOUT_SECONDS` | 20 | 1–120 seconds to begin a response |
+| `PEBBLE_PROVIDER_TIMEOUT_SECONDS` | 5 | 1–30 seconds per Google HTTP request |
+| `PEBBLE_JOB_TIMEOUT_SECONDS` | 86400 | 1–604,800 seconds from original admission, including time queued or paused |
+| `PEBBLE_STEP_TIMEOUT_SECONDS` | 45 | 1–300 seconds per worker step or live fetch lease, bounded by the job deadline |
+| `PEBBLE_STEP_RETRIES` | 2 | 0–8 persisted automatic retries after the initial synthetic step attempt |
+| `PEBBLE_RETRY_BACKOFF_SECONDS` | 5 | 1–60 seconds of maximum delay for persisted exponential retry backoff |
+| `PEBBLE_KILL_SWITCH` | off | Blocks new jobs, job commands that initiate work, consent, and provider calls |
+| `PEBBLE_LIVE_GOOGLE_DISABLED` | off | Applies the same block to live Google operations only |
+
+Daily counters reset by UTC date. Idempotent submit replay and reads do not
+consume job budget. A deleted job does not refund its admission. Provider
+counts include token, account verification, and data requests, including
+failed attempts. Limit failures at admission and OAuth return HTTP 429
+with `message`, `recovery`, `request_id`, and the matching `X-Request-ID`.
+A running job that loses Gmail availability because of a timeout or budget
+limit can return a partial brief with verified Calendar evidence. A timed
+out Calendar step fails the job and releases its running slot. SSE can
+continue after its response headers are sent.
+
+To stop new work during a pilot incident, stop the worker, set the
+appropriate switch to `1` in both process environments, and restart the API
+and worker. A process receives environment changes at restart. Empty,
+`0`, `false`, `off` and `no` disable a switch, ignoring case. Any other
+value activates it. Blocked operations return HTTP 503 and affected worker
+dispatch is fenced. A request transmitted before the switch takes effect
+can still reach Google. Health, reads, pause, stop, disconnect, and deletion
+stay available for inspection and cleanup. Clear both switches as appropriate
+and restart both processes to restore normal dispatch.
+
+The `pebble.audit` logger emits one JSON object per record to stderr. Every
+record contains `timestamp_utc`, `event`, and `outcome`. Depending on the
+event it can include a server-generated `request_id`, a `reason` code, a
+numeric `count`, and SHA-256 digests under `user_id`, `workspace_id`,
+`job_id`, `artifact_id`, or `grant_id`. Audit covers auth, consent,
+revocation, jobs, draft edits, memory, caps, verification, and kill-switch
+blocks. Keep access logs disabled on reverse proxies and the callback
+listener. Keep SQL statement and HTTP debug logging disabled in the pilot.
+
+T11 tests cover capacity, daily admission and provider budgets, expiry,
+provider deadlines, and persisted retry limits. T12 checks generated
+artifacts against the scoped fixture or Google metadata, verifies stored
+artifacts again on read, and rejects unsupported evidence or claims,
+unexpected fields, and provider message IDs. New briefs store their
+retrieval timestamps in independent receipts. Older briefs without a receipt
+retain their original retrieval timestamp and still undergo source and
+payload verification. User edits to a private draft remain separate from the
+generated artifact. Run the offline gates from `backend/api/`.
+
+~~~sh
+uv run --locked pytest -q
+uv run --locked ruff check src tests
+uv run --locked ruff format --check src tests
+~~~
+
+## Phase 2 local activity and coaching
+
+Run the existing API and worker against the same local SQLite WAL file and host
+time zone. Startup creates the three activity tables. Bind to 127.0.0.1, without
+a reverse proxy or network-mounted database. The activity routes require the
+existing bearer session and a loopback peer. Each user and workspace has separate
+settings, intervals and recaps. No provider credentials or model calls are needed.
+
+### Controls
+
+- `GET /api/activity/12h-summary` and `GET /api/activity/24h-summary` aggregate
+  completed minutes for the authenticated user and workspace. The endpoints
+  report idle time and active time by context. Meeting count and focus time
+  are null because the interval collector does not measure those signals.
+  An empty window contributes zero recorded seconds. Startup never seeds data.
+- `GET /api/activity/consent` returns the same settings as `GET /v1/activity`.
+  Use `src.main:app` or the factory above with the same session configuration.
+  The API never imports unscoped observations from the old local activity.db.
+- `GET /v1/activity` returns `enabled`, `paused`, `labels` and an opaque
+  `generation`. All flags start false and the initial generation is null.
+- `PATCH /v1/activity` accepts any subset of those flags. Send the latest
+  generation to enable tracking, resume or enable labels. A stale opt-in returns
+  409. Reload and request fresh confirmation. Each change rotates the generation.
+  For instant Privacy Pause send only `{"paused":true}`. Stop observation locally
+  immediately and discard any in-progress minute. Disable with `{"enabled":false}`.
+  Label changes apply only to future minutes.
+- `GET /v1/activity/intervals` returns minute starts, local days, kinds and
+  nullable labels. `GET /v1/activity/recaps` returns daily active and AFK minute
+  counts and a local suggestion.
+- `DELETE /v1/activity` returns 204 after deleting all intervals and recaps
+  atomically and resetting consent. Only disabled settings with a fresh generation
+  remain to reject delayed opt-ins. Data is retained until deletion. SQLite
+  secure_delete is enabled. This does not erase external device backups.
+- The global kill switch blocks capture, coaching and new opt-ins. Inspection,
+  pause, disable and deletion remain available.
+
+### Trusted local watcher input
+
+This backend does not inspect the OS. The desktop watcher must establish all
+privacy signals for the entire minute, including AFK time. Skip mixed, unknown,
+sensitive or partially observed minutes. Treat missing signals as unknown.
+Never extract window titles, URLs, paths, query strings, document contents,
+screenshots or keystrokes. Do not derive or send labels while opted out.
+The API cannot independently verify a false assertion about an OS window.
+
+Send `POST /v1/activity/intervals` once per fully observed minute. Replace the
+illustrative start with the preceding whole Unix minute in seconds and use the
+generation held throughout that minute.
+
+```json
+{
+  "generation": "CURRENT_GENERATION",
+  "start": 1800000000,
+  "context": "browser",
+  "afk": false,
+  "private": false,
+  "banking": false,
+  "password_manager": false,
+  "drm": false,
+  "domain": "github.com"
+}
+```
+
+Only browser, editor and terminal contexts with all four risk flags explicitly
+false qualify. Private includes incognito browsing. Unknown flags, blocked
+contexts, stale generations and duplicate minutes return `{"recorded":false}`.
+Malformed fields return 422. After those checks, opted-in browser domains map
+only to github.com or youtube.com, including their subdomains. The optional
+editor `project` must match Pebble or Northwind exactly. Other labels and all
+AFK labels are null. No unfiltered metadata is persisted or sent to audit logs.
+
+The worker checks at startup and every 60 seconds. It closes each host-local day
+after a one-minute grace period at midnight, catches up after downtime or pause,
+and skips disabled accounts and empty days. A composite primary key and serialized
+writes prevent duplicate recaps. Coaching compares only recorded minutes. Gaps
+never count as AFK. Run `uv run --locked pytest -q tests/test_activity.py` for
+offline coverage.
+
+## Phase 3 · offline voice
+
+Voice is off on every API start. Use one API process bound to loopback, one
+SQLite WAL ledger and the existing separate worker. Do not proxy these routes.
+The worker only receives a normal validated Northwind meeting-brief job.
+Microphone access, inference and playback stay in the local API process.
+
+### Provisioning
+
+Prepare a trusted local environment **before** launch. The base locked API
+environment runs all fake-adapter tests without audio packages. For hardware,
+install compatible local wheels for sounddevice and NumPy, a working PortAudio
+driver with microphone permission, OpenWakeWord with ONNX Runtime, PyTorch for
+Silero, the selected offline STT binding, and optionally Piper and an output
+device. Keep assets outside Git in a private, read-only directory, for example:
+
+```text
+voice-assets/
+  wake/hey_pebble.onnx
+  wake/melspectrogram.onnx
+  wake/embedding_model.onnx
+  vad/silero_vad.jit
+  stt/<chosen-engine>/    # local weights, config and tokenizer as required
+  piper/voice.onnx        # optional
+  piper/voice.onnx.json
+```
+
+Supply your own trained Hey Pebble wake model with prediction key
+`hey_pebble`. Verify model provenance, hashes and licenses offline. No asset
+discovery, download, hub lookup or fallback to hosted inference is provided.
+Disable network access and telemetry for the runtime. Use explicit local paths
+for **all** model components. Keep model caches, dumps and temporary audio files
+disabled. Benchmark whisper.cpp, Parakeet or Moonshine locally for latency,
+false accepts and transcript accuracy before selecting the recognizer.
+
+### Adapter integration
+
+The default `src.api:create_app` has no voice factory and returns 503 on enable.
+Supply a trusted local Python composition root to uvicorn instead. This example
+shows the integration boundary with preloaded dependencies supplied by the host.
+
+```python
+from src.api import create_app
+from src.voice import Adapters
+from src.voice_models import LocalMic, OpenWakeWord, Piper, SileroVAD
+
+
+def build_api(new_wake, new_vad, recognize, piper=None, play_chunk=None):
+    def make_voice():
+        wake = OpenWakeWord(new_wake())
+        speech = SileroVAD(new_vad())
+        reply = Piper(piper, play_chunk) if piper is not None else None
+        return Adapters(LocalMic(), wake, speech, recognize, reply)
+
+    return create_app(voice_factory=make_voice)
+```
+
+Use fresh or fully reset model state on each enable. Load the Silero model
+locally in evaluation mode. The microphone reads 160 ms blocks of mono signed
+16-bit PCM at 16 kHz. The VAD consumes five 512-sample windows per block.
+The injected `LocalSTT` callable receives a borrowed mutable PCM bytearray
+and a cancellation event. Return `(text, calibrated_confidence)` in [0, 1].
+Interrupt decoding when signalled, wipe private copies and discard all references.
+Never print transcripts or write WAV files. A late return is fenced even if
+the engine ignores cancellation. The optional Piper sink must play each chunk
+locally without file output. Only the fixed queue acknowledgment is spoken.
+
+### Authenticated loopback controls
+
+- `GET /v1/voice` returns `available` (factory configured) and `state`.
+  States are `off`, `starting`, `waiting` for wake, `listening` for speech,
+  `processing`, `muted` and `stop_unconfirmed`. No audio upload route exists.
+- `POST /v1/voice/enable` explicitly enables or re-arms capture. Only one
+  authenticated owner can hold the microphone. Privacy Pause blocks enable.
+- `POST /v1/voice/mute` and `POST /v1/voice/disable` discard pending audio,
+  signal cancellation and close capture. Retry a stop if shutdown is unconfirmed.
+  Already submitted jobs retain their usual stop controls.
+- `PATCH /v1/activity` with `{"paused":true}` stops voice too. Resuming tracking
+  requires a separate voice enable to restart capture. The global kill switch
+  blocks enable and queue submission. Mute and disable remain available.
+
+The initial wake threshold is 0.85. No speech within about three seconds,
+fewer than two voiced blocks, or a segment lasting about ten seconds is
+discarded. Four silent blocks end an utterance. Recognition requires at least
+0.90 confidence and an exact supported phrase such as “Prepare my meeting
+brief”. Tune against real hardware before pilot use. Voice uses the typed
+`Submit` and ledger admission checks. It cannot grant approval, choose Google,
+invoke commands or authorize sends. Unsupported speech is discarded. Audit
+events contain codes and opaque owner identifiers only.
+
+Run `uv run --locked pytest -q tests/test_voice.py` to exercise the pipeline
+with synthetic PCM, local adapter doubles and outbound socket guards.

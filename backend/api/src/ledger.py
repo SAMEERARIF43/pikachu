@@ -7,8 +7,10 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .audit import queue_job_event
 from .contracts import InvalidOutput, validate
 from .db import Applied, Artifact, Dispatch, DraftEdit, Event, Grant, Job, LiveJob, uid
+from .limits import job_deadline, require_enabled, spend
 from .northwind import candidates
 from .protocol import Command, Input, Owner, Problem, Submit, conflict, unavailable
 from .verification import current, utc, verified_rows
@@ -121,6 +123,7 @@ def emit(
     job.receipt()
     validate("JobEvent", payload)
     session.add(Event(job_id=job.id, sequence=job.last_sequence, payload=payload))
+    queue_job_event(session, job, kind, artifact_id)
     return payload
 
 
@@ -129,7 +132,12 @@ def check_capacity(session: Session, user_id: str, limit: int):
         select(func.count()).select_from(Job).where(Job.user_id == user_id, Job.state.in_(ACTIVE))
     )
     if count >= limit:
-        raise Problem(429, "Active job limit reached.", "Finish or stop a job before retrying.")
+        raise Problem(
+            429,
+            "Active job limit reached.",
+            "Finish or stop a job before retrying.",
+            reason="unfinished_limit",
+        )
 
 
 def submit(session: Session, owner: Owner, body: Submit, limit: int):
@@ -144,8 +152,10 @@ def submit(session: Session, owner: Owner, body: Submit, limit: int):
             raise conflict()
         return job.receipt()
     check_capacity(session, owner.user_id, limit)
+    spend(session, owner, "job")
     calendar = None
     if body.connection == "google":
+        spend(session, owner, "provider", debit=False)
         if body.scenario != "standard":
             raise Problem(422, "Synthetic scenario requested with Google.", "Use standard.")
         calendar = session.scalar(
@@ -194,6 +204,12 @@ def apply(session: Session, job: Job, body: Command, limit: int):
     action = body.command
     live = session.get(LiveJob, job.id)
     controls = live_controls(job) if live else CONTROLS.get(job.state, [])
+    if action not in ("stop", "pause"):
+        require_enabled(live is not None)
+        if job_deadline(job) <= time.time():
+            raise Problem(
+                409, "Job deadline has passed.", "Start a new job.", reason="job_deadline"
+            )
     calendar_only = bool(live and job.state == "partial" and action == "calendar_only")
     if body.expected_version != job.version or not (calendar_only or action in controls):
         raise conflict()

@@ -1,3 +1,4 @@
+import { parse } from './contracts'
 import { Client, origin, type Connection } from './api'
 
 export const scopes = {
@@ -17,6 +18,17 @@ export interface Memory {
   kind: 'preference' | 'fact'
   value: string
 }
+const states = [
+  'pending',
+  'exchanging',
+  'connected',
+  'declined',
+  'failed',
+  'expired',
+  'superseded',
+] as const
+export type AuthorizationStatus = (typeof states)[number]
+
 export interface Authorization {
   authorization_id: string
   authorization_url: string
@@ -88,6 +100,21 @@ export class Workspace extends Client {
     const url = consentURL(data.authorization_url, this.base, service, clientId, account)
     return { authorization_id: data.authorization_id, authorization_url: url.href }
   }
+  async authorization(authorizationId: string, signal: AbortSignal): Promise<AuthorizationStatus> {
+    const { status } = await (
+      await this.request('connections/authorizations/' + id(authorizationId), signal)
+    ).json()
+    if (!states.includes(status)) throw Error('Invalid authorization status')
+    return status
+  }
+  async patchDraft(draftId: string, subject: string, body: string, signal: AbortSignal) {
+    return parse(
+      'PrivateDraft',
+      await (
+        await this.request('artifacts/' + id(draftId), signal, { subject, body }, undefined, 'PATCH')
+      ).json(),
+    )
+  }
   async disconnect(grant: Grant, signal: AbortSignal) {
     await this.request('connections/' + id(grant.id), signal, undefined, undefined, 'DELETE')
   }
@@ -137,14 +164,36 @@ export class Workspace extends Client {
   }
 }
 
-export function consentURL(raw: string, base: string, service: Service, clientId: string, account: string) {
-  if (!raw.startsWith('https://accounts.google.com/o/oauth2/v2/auth?') ||
-      raw.length > 8192 || /[\x00-\x20#]/.test(raw) ||
-      !clientId.endsWith('.apps.googleusercontent.com')) throw Error('Invalid consent destination')
+export function consentURL(
+  raw: string,
+  base: string,
+  service: Service,
+  clientId: string,
+  account: string,
+) {
+  if (base !== 'http://127.0.0.1:8000') throw Error('Invalid Google callback origin')
+  if (
+    !raw.startsWith('https://accounts.google.com/o/oauth2/v2/auth?') ||
+    raw.length > 8192 ||
+    /[\x00-\x20#]/.test(raw) ||
+    !clientId.endsWith('.apps.googleusercontent.com')
+  )
+    throw Error('Invalid consent destination')
   const url = new URL(raw)
-  const allowed = new Set(['client_id', 'redirect_uri', 'response_type', 'scope', 'state',
-    'code_challenge', 'code_challenge_method', 'nonce', 'access_type', 'prompt',
-    'login_hint', 'include_granted_scopes'])
+  const allowed = new Set([
+    'client_id',
+    'redirect_uri',
+    'response_type',
+    'scope',
+    'state',
+    'code_challenge',
+    'code_challenge_method',
+    'nonce',
+    'access_type',
+    'prompt',
+    'login_hint',
+    'include_granted_scopes',
+  ])
   const q = url.searchParams
   if (
     q.get('client_id') !== clientId ||

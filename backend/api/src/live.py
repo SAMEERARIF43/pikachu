@@ -2,16 +2,19 @@
 
 import hashlib
 import time
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from email.utils import parseaddr
 
 from sqlalchemy import func, select
 
+from .audit import audit
 from .contracts import InvalidOutput, validate
 from .db import Dispatch, Grant, Job, LiveJob, uid
 from .google import EMAIL, GoogleUnavailable, GrantRevoked
 from .ledger import emit
-from .protocol import Owner
+from .limits import blocked, bound, job_deadline, provider_budget, require_enabled
+from .protocol import Owner, Problem
 from .verification import publish, utc
 from .workspace import scoped
 
@@ -81,7 +84,7 @@ def message_evidence(threads, account, organizer, start, now):
     return [found[k] for k in sorted(found)[:10]]
 
 
-def live_brief(job, live, artifact_id, retrieved):
+def live_projection(job, live, artifact_id, retrieved):
     target = live.meeting
     if not target or target["event_id"] != job.meeting_id:
         raise InvalidOutput("Missing live calendar checkpoint")
@@ -124,6 +127,10 @@ def live_brief(job, live, artifact_id, retrieved):
             "draft": draft,
         },
     )
+
+
+def live_brief(job, live, artifact_id, retrieved):
+    return deepcopy(live_projection(job, live, artifact_id, retrieved))
 
 
 def _same(job, dispatch, ticket):
@@ -170,20 +177,31 @@ def advance_live(db, ticket, provider, delay):
                 .select_from(Job)
                 .filter_by(user_id=job.user_id, state="running")
             )
-            if count >= 2:
+            if count >= bound("PEBBLE_RUNNING_LIMIT"):
                 return False
+        if live.lease:
+            audit("job.timeout", job=job, outcome="failed", reason="lease_deadline")
+            job.state = "failed"
+            live.lease = None
+            emit(session, job, "failed", "control", "job.step_timeout")
+            session.delete(dispatch)
+            return True
         owner, account = Owner(job.user_id, job.workspace_id), live.account
         grant = _row(session, owner, service, account)
         grant_key = grant.authorization_id if grant else None
         encrypted = grant.encrypted_refresh if grant else None
         calendar_only, meeting = live.calendar_only, live.meeting
         live.lease = lease
-        dispatch.due = time.time() + 120
+        deadline = min(job_deadline(job), time.time() + bound("PEBBLE_STEP_TIMEOUT_SECONDS"))
+        dispatch.due = deadline
         job.state = "running"
         if encrypted and not calendar_only:
             emit(session, job, "step_started", service, f"{service}.fetch")
 
     def authorize():
+        require_enabled(live=True)
+        if time.time() >= deadline:
+            raise TimeoutError
         with db.read() as session:
             current = _row(session, owner, service, account)
             job = session.get(Job, ticket.job_id)
@@ -212,6 +230,7 @@ def advance_live(db, ticket, provider, delay):
                 raise GrantRevoked
 
     revoked = False
+    interruption = None
     result = None
     gap = None
     try:
@@ -221,30 +240,37 @@ def advance_live(db, ticket, provider, delay):
         else:
             if not provider:
                 raise GoogleUnavailable
-            authorize()
-            access = provider.access(service, encrypted)
-            authorize()
-            if service == "calendar":
-                result = meeting_from(
-                    provider.events(
-                        access, iso(now.isoformat()), iso((now + timedelta(days=7)).isoformat())
-                    ),
-                    now,
-                )
-            else:
-                since = now - timedelta(days=30)
-                threads = provider.threads(
-                    access,
-                    meeting["organizer"],
-                    int(since.timestamp()),
-                    int(now.timestamp()),
-                    authorize,
-                )
-                result = message_evidence(threads, account, meeting["organizer"], since, now)
-                if not result:
-                    gap = "No qualifying recent Gmail metadata was found."
+            with provider_budget(db, owner, deadline, authorize=authorize):
+                authorize()
+                access = provider.access(service, encrypted)
+                authorize()
+                if service == "calendar":
+                    result = meeting_from(
+                        provider.events(
+                            access, iso(now.isoformat()), iso((now + timedelta(days=7)).isoformat())
+                        ),
+                        now,
+                    )
+                else:
+                    since = now - timedelta(days=30)
+                    threads = provider.threads(
+                        access,
+                        meeting["organizer"],
+                        int(since.timestamp()),
+                        int(now.timestamp()),
+                        authorize,
+                    )
+                    result = message_evidence(threads, account, meeting["organizer"], since, now)
+                    if not result:
+                        gap = "No qualifying recent Gmail metadata was found."
     except Superseded:
         return False
+    except TimeoutError:
+        interruption = "provider_timeout"
+        gap = "Gmail did not respond before the deadline. Calendar evidence is available."
+    except Problem as exc:
+        interruption = exc.reason or "provider_unavailable"
+        gap = "The pilot provider-call budget was reached. Gmail context is unavailable."
     except CalendarDisconnected:
         gap = "Calendar access changed after the match. Gmail was not checked for this brief."
     except GrantRevoked:
@@ -261,6 +287,7 @@ def advance_live(db, ticket, provider, delay):
         same_grant = grant and grant.authorization_id == grant_key and grant.encrypted_refresh
         if revoked and same_grant:
             grant.encrypted_refresh = None
+            audit("grant.revoked", owner=owner, grant_id=grant.id, reason="provider_denied")
         if (
             not live
             or live.lease != lease
@@ -269,10 +296,38 @@ def advance_live(db, ticket, provider, delay):
         ):
             return False
         live.lease = None
+        if blocked(live=True) or interruption == "kill_switch" or job_deadline(job) <= time.time():
+            reason = (
+                "kill_switch"
+                if blocked(live=True) or interruption == "kill_switch"
+                else "job_deadline"
+            )
+            audit(
+                "kill_switch.block" if reason == "kill_switch" else "job.timeout",
+                job=job,
+                outcome="rejected",
+                reason=reason,
+            )
+            job.state = "failed"
+            emit(session, job, "failed", "control", f"job.{reason}")
+            session.delete(dispatch)
+            return True
+        if time.time() >= deadline and not interruption:
+            interruption = "step_timeout"
+            result = None
+            gap = "The Gmail step reached its deadline. Calendar evidence is available."
+        if interruption:
+            audit("provider.interrupted", job=job, outcome="rejected", reason=interruption)
         if service == "calendar":
             if not result or not same_grant or revoked:
                 job.state = "failed"
-                emit(session, job, "failed", "calendar", "calendar.unavailable")
+                emit(
+                    session,
+                    job,
+                    "failed",
+                    "calendar",
+                    f"job.{interruption}" if interruption else "calendar.unavailable",
+                )
                 session.delete(dispatch)
             else:
                 live.meeting = result
@@ -298,6 +353,7 @@ def advance_live(db, ticket, provider, delay):
                 with session.begin_nested():
                     artifact_id, partial = publish(session, job, live=live)
             except InvalidOutput:
+                audit("verification.reject", job=job, outcome="rejected", reason="live_output")
                 job.state = "failed"
                 emit(session, job, "failed", "verify", "brief.invalid")
                 session.delete(dispatch)
@@ -308,7 +364,11 @@ def advance_live(db, ticket, provider, delay):
                 job,
                 job.state,
                 "gmail",
-                "gmail.missing" if partial else "brief.verified",
+                f"job.{interruption}"
+                if interruption
+                else "gmail.missing"
+                if partial
+                else "brief.verified",
                 artifact_id,
             )
             session.delete(dispatch)

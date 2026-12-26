@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
+import { apiNotice } from './api'
 import { openConsent } from './desktop'
 import { scopes, type Workspace, type Grant, type Service, type Authorization } from './workspace'
 
@@ -22,6 +23,8 @@ export function Consent({ api, recovery }: { api: Workspace | undefined; recover
   const [account, email] = useState(recovery?.account ?? '')
   const [pending, wait] = useState<Authorization & { service: Service; account: string }>()
   const [busy, lock] = useState(false)
+  const [poll, schedulePoll] = useState(0)
+  const [pollPaused, pausePoll] = useState(false)
   const current = useRef<AbortController | null>(null)
   const bound = recovery?.account || grants[0]?.account
   const address = bound || account.trim()
@@ -32,13 +35,23 @@ export function Consent({ api, recovery }: { api: Workspace | undefined; recover
     const c = (current.current = new AbortController())
     lock(true)
     say('')
+    pausePoll(false)
     try {
       await action(c.signal)
-    } catch {
+    } catch (error) {
+      if (!c.signal.aborted) pausePoll(true)
       if (!c.signal.aborted)
-        say('Could not confirm Google access. Check the connection service and try again.')
+        say(
+          apiNotice(
+            error,
+            'Could not confirm Google access. Check the connection service and try again.',
+          ),
+        )
     } finally {
-      if (!c.signal.aborted) lock(false)
+      if (!c.signal.aborted) {
+        lock(false)
+        schedulePoll((attempt) => attempt + 1)
+      }
     }
   }
   useEffect(() => {
@@ -54,8 +67,19 @@ export function Consent({ api, recovery }: { api: Workspace | undefined; recover
   }, [api, !!recovery])
 
   function check() {
-    if (!pending || !api) return
+    if (!pending || !api || busy) return
     void run(async (signal) => {
+      const status = await api.authorization(pending.authorization_id, signal)
+      if (signal.aborted) return
+      if (status === 'pending' || status === 'exchanging') {
+        say(status === 'pending' ? 'Waiting for browser consent.' : 'Google is confirming consent.')
+        return
+      }
+      if (status !== 'connected') {
+        wait(undefined)
+        say('Google consent ' + status + '. Start a new connection to try again.')
+        return
+      }
       const list = await api.grants(signal)
       if (signal.aborted) return
       const match = list.find(
@@ -64,7 +88,11 @@ export function Consent({ api, recovery }: { api: Workspace | undefined; recover
           g.status === 'connected' &&
           g.authorization_id === pending.authorization_id,
       )
-      if (!match) return say('Waiting for browser consent. Finish in Google, then check again.')
+      if (!match) {
+        wait(undefined)
+        say('This authorization has no matching grant. Start a new connection.')
+        return
+      }
       if (match.account.toLowerCase() !== pending.account.toLowerCase()) {
         wait(undefined)
         set(list)
@@ -78,12 +106,20 @@ export function Consent({ api, recovery }: { api: Workspace | undefined; recover
       recovery?.retry(match.authorization_id)
     })
   }
+  useEffect(() => {
+    if (!pending || busy || pollPaused) return
+    const timer = setTimeout(check, 2500)
+    return () => clearTimeout(timer)
+  }, [pending, busy, api, poll, pollPaused])
   return (
     <section className="workspace" aria-label="Connected accounts">
       {!recovery && (
         <>
           <h2>Connected accounts</h2>
-          <p>Google permissions are separate from your app session. Choose each service individually.</p>
+          <p>
+            Google permissions are separate from your app session. Disconnect removes local access.
+            Manage upstream revocation in your Google account.
+          </p>
           {api ? (
             <label>
               Google account
@@ -142,7 +178,7 @@ export function Consent({ api, recovery }: { api: Workspace | undefined; recover
                       current.current?.abort()
                       lock(false)
                       wait(undefined)
-                      say('Consent check canceled.')
+                      say('Stopped checking. Close the Google tab to abandon unfinished consent.')
                     }}
                   >
                     Cancel

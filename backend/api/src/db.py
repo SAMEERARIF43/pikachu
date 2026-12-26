@@ -1,191 +1,256 @@
-"""Job ledger database. SQLite-backed SQLAlchemy models for jobs, events, dispatches, artifacts."""
+"""File-backed SQLite in WAL mode. Keep dialect-specific locking here."""
 
-import logging
-import uuid
+import os
+import time
 from contextlib import contextmanager
-from datetime import datetime
+from pathlib import Path
+from uuid import uuid4
 
-from sqlalchemy import (
-    create_engine,
-    Column,
-    String,
-    Integer,
-    DateTime,
-    Float,
-    Boolean,
-    Text,
-    JSON,
-    func,
-    select,
-    text,
-)
-from sqlalchemy.orm import declarative_base, sessionmaker, Session
+from sqlalchemy import JSON, ForeignKey, UniqueConstraint, create_engine, event, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
-logger = logging.getLogger(__name__)
-
-Base = declarative_base()
+from .audit import audit, request_deadline
+from .contracts import validate
 
 
 def uid() -> str:
-    return uuid.uuid4().hex
+    return uuid4().hex
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Writer(Base):
+    """Serialize short ledger writes on databases with row locking."""
+
+    __tablename__ = "writer"
+    id: Mapped[int] = mapped_column(primary_key=True)
 
 
 class Job(Base):
     __tablename__ = "jobs"
-    id = Column(String, primary_key=True)
-    user_id = Column(String, nullable=False)
-    workspace_id = Column(String, nullable=False)
-    request_key = Column(String, nullable=False)
-    fingerprint = Column(String, nullable=False)
-    scenario = Column(String, nullable=False)
-    version = Column(Integer, nullable=False, default=1)
-    state = Column(String, nullable=False, default="queued")
-    last_sequence = Column(Integer, nullable=False, default=0)
-    meeting_id = Column(String, nullable=True)
-    matched_at = Column(String, nullable=True)
-    created = Column(DateTime, nullable=False, default=datetime.utcnow)
+    __table_args__ = (UniqueConstraint("user_id", "workspace_id", "request_key"),)
+    id: Mapped[str] = mapped_column(primary_key=True)
+    user_id: Mapped[str] = mapped_column(index=True)
+    workspace_id: Mapped[str]
+    request_key: Mapped[str]
+    fingerprint: Mapped[str]
+    scenario: Mapped[str]
+    meeting_id: Mapped[str | None]
+    version: Mapped[int] = mapped_column(default=1)
+    state: Mapped[str] = mapped_column(default="queued", index=True)
+    last_sequence: Mapped[int] = mapped_column(default=0)
+    created: Mapped[float] = mapped_column(default=time.time)
+    matched_at: Mapped[str | None]
 
     def receipt(self):
-        return {
-            "job_id": self.id,
-            "version": self.version,
-            "state": self.state,
-            "last_sequence": self.last_sequence,
-            "request_key": self.request_key,
-            "scenario": self.scenario,
-            "meeting_id": self.meeting_id,
-        }
+        return validate(
+            "Job",
+            {
+                "job_id": self.id,
+                "version": self.version,
+                "state": self.state,
+                "last_sequence": self.last_sequence,
+            },
+        )
+
+
+class Dispatch(Base):
+    """At most one pending checkpoint per job, including suspended jobs."""
+
+    __tablename__ = "dispatches"
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id"), primary_key=True)
+    revision: Mapped[int]
+    step: Mapped[str]
+    attempts: Mapped[int] = mapped_column(default=0)
+    due: Mapped[float] = mapped_column(index=True)
 
 
 class Event(Base):
     __tablename__ = "events"
-    id = Column(String, primary_key=True, default=lambda: uid())
-    job_id = Column(String, nullable=False)
-    sequence = Column(Integer, nullable=False)
-    payload = Column(JSON, nullable=False)
-
-
-class Dispatch(Base):
-    __tablename__ = "dispatches"
-    job_id = Column(String, primary_key=True)
-    revision = Column(Integer, nullable=False)
-    step = Column(String, nullable=False)
-    due = Column(Float, nullable=False)
-    attempts = Column(Integer, nullable=False, default=0)
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id"), primary_key=True)
+    sequence: Mapped[int] = mapped_column(primary_key=True)
+    payload: Mapped[dict] = mapped_column(JSON)
 
 
 class Artifact(Base):
     __tablename__ = "artifacts"
-    id = Column(String, primary_key=True)
-    kind = Column(String, nullable=False)
-    payload = Column(JSON, nullable=False)
-    job_id = Column(String, nullable=False)
-    revision = Column(Integer, nullable=False)
-    expires = Column(Float, nullable=False)
-    provider_message_id = Column(String, nullable=True)
+    __table_args__ = (UniqueConstraint("job_id", "revision", "kind"),)
+    id: Mapped[str] = mapped_column(primary_key=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id"))
+    revision: Mapped[int]
+    kind: Mapped[str]
+    payload: Mapped[dict] = mapped_column(JSON)
+    provider_message_id: Mapped[str | None]
+    expires: Mapped[float]
 
 
 class Applied(Base):
-    __tablename__ = "applied"
-    job_id = Column(String, primary_key=True)
-    command_key = Column(String, primary_key=True)
-    fingerprint = Column(String, nullable=False)
-    receipt = Column(JSON, nullable=False)
-
-
-class DraftEdit(Base):
-    __tablename__ = "draft_edits"
-    id = Column(String, primary_key=True)
-    subject = Column(String, nullable=False)
-    body = Column(String, nullable=False)
-
-
-class Grant(Base):
-    __tablename__ = "grants"
-    id = Column(String, primary_key=True, default=lambda: uid())
-    user_id = Column(String, nullable=False)
-    workspace_id = Column(String, nullable=False)
-    service = Column(String, nullable=False)
-    account = Column(String, nullable=False)
-    encrypted_refresh = Column(String, nullable=False)
-    authorization_id = Column(String, nullable=False)
-
-
-class LiveJob(Base):
-    __tablename__ = "live_jobs"
-    job_id = Column(String, primary_key=True)
-    account = Column(String, nullable=False)
-    lease = Column(String, nullable=True)
-    calendar_only = Column(Boolean, nullable=False, default=False)
-    mail = Column(Text, nullable=True)
-    mail_gap = Column(Text, nullable=True)
-    meeting = Column(Text, nullable=True)
-    calendar_authorization = Column(String, nullable=True)
-    gmail_authorization = Column(String, nullable=True)
-
-
-class Consent(Base):
-    __tablename__ = "consents"
-    id = Column(String, primary_key=True)
-    state_digest = Column(String, nullable=False)
-    session_digest = Column(String, nullable=True)
-    user_id = Column(String, nullable=False)
-    workspace_id = Column(String, nullable=False)
-    service = Column(String, nullable=False)
-    account = Column(String, nullable=False)
-    verifier = Column(String, nullable=True)
-    expires = Column(Float, nullable=False)
-    status = Column(String, nullable=False)
-    job_id = Column(String, nullable=True)
-
-
-class Memory(Base):
-    __tablename__ = "memories"
-    id = Column(String, primary_key=True)
-    user_id = Column(String, nullable=False)
-    workspace_id = Column(String, nullable=False)
-    kind = Column(String, nullable=False)
-    value = Column(String, nullable=False)
+    __tablename__ = "applied_commands"
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id"), primary_key=True)
+    command_key: Mapped[str] = mapped_column(primary_key=True)
+    fingerprint: Mapped[str]
+    receipt: Mapped[dict] = mapped_column(JSON)
 
 
 class Database:
-    def __init__(self, db_path: str = "ledger.db"):
-        if db_path.startswith("sqlite:///"):
-            db_path = db_path[len("sqlite:///"):]
-        self.db_path = db_path
-        self.engine = create_engine(f"sqlite:///{db_path}")
-        with self.engine.connect() as conn:
-            conn.execute(text("PRAGMA journal_mode=WAL"))
-        Base.metadata.create_all(self.engine)
-        self._session_factory = sessionmaker(bind=self.engine, class_=Session)
+    def __init__(self, url: str | None = None):
+        default = "sqlite:///" + str(Path(__file__).resolve().parents[1] / "pebble.sqlite3")
+        self.engine = create_engine(
+            url or os.getenv("PEBBLE_DATABASE_URL", default), hide_parameters=True
+        )
+        self.sqlite = self.engine.dialect.name == "sqlite"
+        if self.sqlite:
+
+            @event.listens_for(self.engine, "connect")
+            def configure(conn, _):
+                conn.isolation_level = None
+                conn.execute("PRAGMA busy_timeout=5000")
+                conn.execute("PRAGMA foreign_keys=ON")
+                conn.execute("PRAGMA secure_delete=ON")
+                conn.execute("PRAGMA journal_mode=WAL")
+
+            @event.listens_for(self.engine, "begin")
+            def begin(conn):
+                write = conn.get_execution_options().get("ledger_write")
+                conn.exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
+
+        with self.write(bootstrap=True) as session:
+            Base.metadata.create_all(session.connection())
+            if not self.sqlite and not session.get(Writer, 1):
+                session.add(Writer(id=1))
 
     @contextmanager
+    def write(self, *, bootstrap=False):
+        # No network, sleep or streaming while holding this transaction.
+        with Session(self.engine, expire_on_commit=False) as session:
+
+            @event.listens_for(session, "after_soft_rollback")
+            def clear_uncommitted(sess, transaction):
+                sess.info["job_audit"] = [
+                    item for item in sess.info.get("job_audit", []) if item[0] is not transaction
+                ]
+
+            with session.begin():
+                session.connection(execution_options={"ledger_write": True})
+                if not self.sqlite and not bootstrap:
+                    session.execute(
+                        select(Writer).where(Writer.id == 1).with_for_update()
+                    ).scalar_one()
+                yield session
+                deadline = request_deadline.get()
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise TimeoutError
+            for _, fields in session.info.get("job_audit", []):
+                audit("job.state", **fields)
+
     def read(self):
-        session = self._session_factory()
-        try:
-            yield session
-            session.commit()
-        except Exception:
-            session.rollback()
-            raise
-        finally:
-            session.close()
-
-    @contextmanager
-    def write(self):
-        session = self._session_factory()
-        try:
-            yield session
-            session.commit()
-        except Exception:
-            session.rollback()
-            raise
-        finally:
-            session.close()
+        return Session(self.engine)
 
 
-# Activity tracking database (raw sqlite3, separate from the job ledger).
-# Used by main.py and summary_service.py for the 12h/24h activity API.
+class Consent(Base):
+    __tablename__ = "google_consents"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    state_digest: Mapped[str] = mapped_column(unique=True)
+    session_digest: Mapped[str]
+    user_id: Mapped[str]
+    workspace_id: Mapped[str]
+    service: Mapped[str]
+    account: Mapped[str]
+    verifier: Mapped[str | None]
+    expires: Mapped[float]
+    status: Mapped[str]
+    job_id: Mapped[str | None]
+
+
+class Grant(Base):
+    __tablename__ = "google_grants"
+    __table_args__ = (UniqueConstraint("user_id", "workspace_id", "service"),)
+    id: Mapped[str] = mapped_column(primary_key=True)
+    user_id: Mapped[str]
+    workspace_id: Mapped[str]
+    service: Mapped[str]
+    account: Mapped[str]
+    authorization_id: Mapped[str]
+    encrypted_refresh: Mapped[str | None]
+
+
+class Memory(Base):
+    __tablename__ = "memory_items"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    user_id: Mapped[str]
+    workspace_id: Mapped[str]
+    kind: Mapped[str]
+    value: Mapped[str]
+
+
+class DraftEdit(Base):
+    __tablename__ = "private_draft_edits"
+    artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id"), primary_key=True)
+    subject: Mapped[str]
+    body: Mapped[str]
+
+
+class LiveJob(Base):
+    __tablename__ = "google_jobs"
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id"), primary_key=True)
+    account: Mapped[str]
+    calendar_authorization: Mapped[str | None]
+    meeting: Mapped[dict | None] = mapped_column(JSON)
+    mail: Mapped[list | None] = mapped_column(JSON)
+    mail_gap: Mapped[str | None]
+    gmail_authorization: Mapped[str | None]
+    calendar_only: Mapped[bool] = mapped_column(default=False)
+    lease: Mapped[str | None]
+
+
+class Usage(Base):
+    __tablename__ = "pilot_daily_usage"
+    user_id: Mapped[str] = mapped_column(primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(primary_key=True)
+    day: Mapped[str] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(primary_key=True)
+    count: Mapped[int]
+
+
+class ArtifactReceipt(Base):
+    __tablename__ = "artifact_receipts"
+    artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id"), primary_key=True)
+    retrieved_at: Mapped[str]
+
+
+class ActivityScope:
+    user_id: Mapped[str] = mapped_column(primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(primary_key=True)
+
+
+class Tracking(ActivityScope, Base):
+    __tablename__ = "activity_settings"
+    enabled: Mapped[bool] = mapped_column(default=False)
+    paused: Mapped[bool] = mapped_column(default=False)
+    labels: Mapped[bool] = mapped_column(default=False)
+    generation: Mapped[str]
+    since: Mapped[int]
+
+
+class Interval(ActivityScope, Base):
+    __tablename__ = "activity_intervals"
+    start: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[str] = mapped_column(index=True)
+    kind: Mapped[str]
+    label: Mapped[str | None]
+
+
+class Recap(ActivityScope, Base):
+    __tablename__ = "activity_recaps"
+    day: Mapped[str] = mapped_column(primary_key=True)
+    active_minutes: Mapped[int]
+    afk_minutes: Mapped[int]
+    suggestion: Mapped[str]
+
+
+# Legacy local activity files are separate from authenticated account data.
 class ActivityDB:
     def __init__(self, db_path: str = "activity.db"):
         self.db_path = db_path
@@ -193,6 +258,7 @@ class ActivityDB:
 
     def _connect(self):
         import sqlite3
+
         return sqlite3.connect(self.db_path)
 
     def _init_db(self):
@@ -242,55 +308,78 @@ class ActivityDB:
                 )
             """)
 
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_events_timestamp ON activity_events(timestamp_utc)")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_summaries_window ON activity_summaries(window_start_utc, window_end_utc)")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_consent_enabled ON consent_settings(consent_enabled)")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_events_timestamp ON activity_events(timestamp_utc)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_summaries_window ON activity_summaries(window_start_utc, window_end_utc)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_consent_enabled ON consent_settings(consent_enabled)"
+            )
 
             conn.execute("""
-                INSERT OR IGNORE INTO consent_settings (consent_enabled, consent_consent_gated, window_title_redaction, excluded_apps, retention_days)
-                VALUES (0, 0, 0, '[]', 14)
+                INSERT INTO consent_settings (consent_enabled, consent_consent_gated, window_title_redaction, excluded_apps, retention_days)
+                SELECT 0, 0, 0, '[]', 14 WHERE NOT EXISTS (SELECT 1 FROM consent_settings)
             """)
 
             conn.commit()
 
-    def add_event(self, app_name: str, app_category: str, duration_seconds: int,
-                 is_idle: bool = False, window_title: str = "", app_path: str = "", metadata: str = ""):
+    def add_event(
+        self,
+        app_name: str,
+        app_category: str,
+        duration_seconds: int,
+        is_idle: bool = False,
+        window_title: str = "",
+        app_path: str = "",
+        metadata: str = "",
+    ):
         """Add a new activity event"""
-        import sqlite3
+        import json
+        from datetime import UTC
         from datetime import datetime as _dt
+
         with self._connect() as conn:
-            conn.execute("""
+            conn.execute("BEGIN IMMEDIATE")
+            enabled, excluded = conn.execute(
+                "SELECT consent_enabled, excluded_apps FROM consent_settings ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            if not enabled or app_name.casefold() in {
+                name.casefold() for name in json.loads(excluded or "[]")
+            }:
+                raise PermissionError("Activity recording is disabled for this app")
+            # Keep old callers compatible without retaining titles, paths or arbitrary metadata.
+            conn.execute(
+                """
                 INSERT INTO activity_events (
-                    timestamp_utc, app_name, app_category, duration_seconds,
-                    is_idle, window_title, app_path, metadata
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                _dt.utcnow().isoformat(),
-                app_name,
-                app_category,
-                duration_seconds,
-                is_idle,
-                window_title,
-                app_path,
-                metadata
-            ))
+                    timestamp_utc, app_name, app_category, duration_seconds, is_idle
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (_dt.now(UTC).isoformat(), app_name, app_category, duration_seconds, is_idle),
+            )
             conn.commit()
 
     def get_events_in_window(self, start_utc: str, end_utc: str) -> list:
         """Get all events in a time window"""
         import sqlite3
+
         with self._connect() as conn:
             conn.row_factory = sqlite3.Row
-            rows = conn.execute("""
+            rows = conn.execute(
+                """
                 SELECT * FROM activity_events
                 WHERE timestamp_utc >= ? AND timestamp_utc < ?
                 ORDER BY timestamp_utc
-            """, (start_utc, end_utc)).fetchall()
+            """,
+                (start_utc, end_utc),
+            ).fetchall()
             return [dict(row) for row in rows]
 
     def get_consent_settings(self) -> dict:
         """Get current consent settings"""
         import sqlite3
+
         with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute("""
@@ -299,40 +388,55 @@ class ActivityDB:
             """).fetchone()
             return dict(row) if row else {}
 
-    def update_consent_settings(self, consent_enabled: bool, consent_gated: bool,
-                             window_title_redaction: bool, excluded_apps: list,
-                             retention_days: int):
+    def update_consent_settings(
+        self,
+        consent_enabled: bool,
+        consent_gated: bool,
+        window_title_redaction: bool,
+        excluded_apps: list,
+        retention_days: int,
+    ):
         """Update consent settings"""
-        import sqlite3
         import json
+
         with self._connect() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 UPDATE consent_settings
                 SET consent_enabled = ?, consent_consent_gated = ?,
                     window_title_redaction = ?, excluded_apps = ?, retention_days = ?
-            """, (
-                consent_enabled, consent_gated, window_title_redaction,
-                json.dumps(excluded_apps), retention_days
-            ))
+            """,
+                (
+                    consent_enabled,
+                    consent_gated,
+                    window_title_redaction,
+                    json.dumps(excluded_apps),
+                    retention_days,
+                ),
+            )
             conn.execute("UPDATE consent_settings SET updated_at = datetime('now')")
             conn.commit()
 
     def get_summary_for_window(self, start_utc: str, end_utc: str):
         """Get precomputed summary for a time window"""
         import sqlite3
+
         with self._connect() as conn:
             conn.row_factory = sqlite3.Row
-            row = conn.execute("""
+            row = conn.execute(
+                """
                 SELECT * FROM activity_summaries
                 WHERE window_start_utc >= ? AND window_end_utc <= ?
                 ORDER BY window_start_utc DESC LIMIT 1
-            """, (start_utc, end_utc)).fetchone()
+            """,
+                (start_utc, end_utc),
+            ).fetchone()
             return dict(row) if row else None
 
     def create_summary(self, start_utc: str, end_utc: str, events: list):
         """Create a summary for a time window"""
-        import sqlite3
         import json
+        from datetime import UTC
         from datetime import datetime as _dt
 
         if not events:
@@ -340,26 +444,21 @@ class ActivityDB:
 
         total_active = 0
         total_idle = 0
-        focus_time = 0
-        meeting_count = 0
         app_usage: dict = {}
 
-        for event in events:
-            if event['is_idle']:
-                total_idle += event['duration_seconds']
+        for entry in events:
+            if entry["is_idle"]:
+                total_idle += entry["duration_seconds"]
             else:
-                total_active += event['duration_seconds']
-                app_name = event['app_name']
-                app_usage[app_name] = app_usage.get(app_name, 0) + event['duration_seconds']
-                if app_name in ['VS Code', 'PyCharm', 'IntelliJ IDEA', 'Sublime Text', 'Atom', 'Notepad++']:
-                    focus_time += event['duration_seconds']
-                if app_name in ['Google Calendar', 'Outlook', 'Apple Calendar']:
-                    meeting_count += 1
-
+                total_active += entry["duration_seconds"]
+                app_name = entry["app_name"]
+                app_usage[app_name] = app_usage.get(app_name, 0) + entry["duration_seconds"]
         top_apps = sorted(app_usage.items(), key=lambda x: x[1], reverse=True)[:5]
         top_apps_json = json.dumps([{"app": app, "seconds": secs} for app, secs in top_apps])
 
-        window_hours = (_dt.fromisoformat(end_utc).timestamp() - _dt.fromisoformat(start_utc).timestamp()) / 3600
+        window_hours = (
+            _dt.fromisoformat(end_utc).timestamp() - _dt.fromisoformat(start_utc).timestamp()
+        ) / 3600
 
         return {
             "window_start_utc": start_utc,
@@ -368,8 +467,8 @@ class ActivityDB:
             "total_active_seconds": total_active,
             "total_idle_seconds": total_idle,
             "app_usage": top_apps_json,
-            "meeting_count": meeting_count,
-            "focus_time_seconds": focus_time,
+            "meeting_count": None,
+            "focus_time_seconds": None,
             "idle_time_seconds": total_idle,
-            "created_at": _dt.utcnow().isoformat()
+            "created_at": _dt.now(UTC).isoformat(),
         }

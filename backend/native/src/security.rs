@@ -66,7 +66,7 @@ fn valid_consent(raw: &str, base: &str, service: &str, client: &str) -> bool {
         "gmail" => "https://www.googleapis.com/auth/gmail.readonly",
         _ => return false,
     };
-    if !local_origin(base) || !client.ends_with(".apps.googleusercontent.com")
+    if base != "http://127.0.0.1:8000" || !client.ends_with(".apps.googleusercontent.com")
         || !raw.starts_with(GOOGLE) || raw.len() > 8192
         || raw.bytes().any(|b| b.is_ascii_control() || b == b' ') {
         return false;
@@ -171,6 +171,12 @@ mod tests {
             assert!(!accepts(&invalid));
         }
         assert!(!valid_consent(raw, base, "calendar", client));
+        assert!(!valid_consent(
+            &raw.replace("8000", "8001"),
+            "http://127.0.0.1:8001",
+            "gmail",
+            client,
+        ));
         assert!(!local_origin("http://localhost@evil.example"));
         assert!(!local_origin("http://127.1:8000"));
         assert!(!local_origin("http://localhost:8000/other"));

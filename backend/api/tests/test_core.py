@@ -405,3 +405,86 @@ def test_changed_excerpt_cannot_publish_unsupported_claims(api, monkeypatch):
     run(db)
     job = client.get(url).json()
     assert job["state"] == "failed" and not job["artifacts"]
+
+
+def test_t11_expiry_cleans_paused_job_without_waiting_for_dispatch(api, monkeypatch):
+    client, db, _ = api
+    url = create(client)
+    assert advance(db, ready(db)[0])
+    assert command(client, url, "pause", 1).status_code == 200
+    monkeypatch.setenv("PEBBLE_JOB_TIMEOUT_SECONDS", "1")
+    with db.write() as session:
+        session.scalar(select(Job)).created = time.time() - 2
+        session.scalar(select(Dispatch)).due = time.time() + 100
+    assert advance(db, ready(db)[0])
+    assert client.get(url).json()["state"] == "failed"
+    assert events(client, url)[-1]["display_key"] == "job.job_deadline"
+    assert not ready(db)
+
+
+def test_t11_default_unfinished_and_daily_job_budgets(tmp_path, serve, monkeypatch):
+    app = create_app(f"sqlite:///{tmp_path}/caps.db", sessions={"local": ("u", "w")})
+    with serve(app, "local") as client:
+        for i in range(20):
+            create(client, f"queued-{i}")
+        problem(client.post("/v1/jobs", json={"request_key": "over-limit"}), 429)
+        assert len(client.get("/v1/jobs").json()["items"]) == 20
+        monkeypatch.setenv("PEBBLE_DAILY_JOB_LIMIT", "20")
+        url = create(client, "queued-0")  # Idempotent replay costs nothing.
+        assert command(client, url, "stop", 1).status_code == 200
+        assert client.delete(url).status_code == 204
+        response = client.post("/v1/jobs", json={"request_key": "after-delete"})
+        problem(response, 429)
+        assert response.headers["X-Request-ID"] == response.json()["request_id"]
+        assert "midnight" in response.json()["recovery"]
+
+
+@pytest.mark.parametrize("field", ["attendee", "timestamp", "wrong_source", "message_id", "claim"])
+def test_t12_synthetic_seeded_candidate_is_never_persisted(api, monkeypatch, field):
+    from src import verification
+
+    client, db, _ = api
+    url = create(client, "valid")
+    run(db)
+    good_id = next(
+        x["artifact_id"] for x in client.get(url).json()["artifacts"] if x["kind"] == "brief"
+    )
+    endpoint = "/v1/artifacts/" + good_id
+    original = client.get(endpoint).json()
+    compose = verification.compose
+
+    def corrupt(job, artifact_id, timestamp):
+        brief = compose(job, artifact_id, timestamp)
+        if field == "attendee":
+            brief["meeting"]["participants"].append("fabricated@example.com")
+        elif field == "timestamp":
+            brief["retrieved_at_utc"] = "2040-12-25T10:10:00Z"
+        elif field == "wrong_source":
+            brief["evidence"][0]["source_id"] = "wrong_source"
+        elif field == "message_id":
+            brief["draft"]["message_id"] = None
+        else:
+            brief["last_decision"]["statement"] = "Unsupported seeded claim"
+        return brief
+
+    monkeypatch.setattr(verification, "compose", corrupt)
+    bad = create(client, "bad")
+    run(db)
+    assert client.get(bad).json()["state"] == "failed"
+    assert not client.get(bad).json()["artifacts"]
+    assert client.get(endpoint).json() == original
+    assert events(client, bad)[-1]["display_key"] == "brief.invalid"
+
+
+def test_t12_readback_rejects_tampered_stored_artifact(api):
+    client, db, _ = api
+    url = create(client)
+    run(db)
+    job_id = url.rsplit("/", 1)[-1]
+    with db.write() as session:
+        brief = session.scalar(
+            select(Artifact).where(Artifact.job_id == job_id, Artifact.kind == "brief")
+        )
+        artifact_id = brief.id
+        brief.payload = {**brief.payload, "retrieved_at_utc": "2040-12-25T10:10:00Z"}
+    problem(client.get("/v1/artifacts/" + artifact_id), 404)

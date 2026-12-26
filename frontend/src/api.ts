@@ -6,8 +6,9 @@ export interface Connection {
   base: string
   token: string
   scope: string
+  live?: boolean
 }
-export type Action = 'pause' | 'resume' | 'stop' | 'clarify' | 'change' | 'retry'
+export type Action = 'pause' | 'resume' | 'stop' | 'clarify' | 'change' | 'retry' | 'calendar_only'
 export type Command = {
   command: Action
   expected_version: number
@@ -47,23 +48,37 @@ export function origin(base: string) {
 export class ApiError extends Error {
   readonly status: number
   readonly requestId: string
-  constructor(status: number, requestId: string) {
+  readonly recovery: string
+  constructor(status: number, requestId: string, message = '', recovery = '') {
     super(
-      (
-        {
-          401: 'Check the bearer token',
-          403: 'Access denied',
-          404: 'Resource unavailable',
-          409: 'Version or cursor conflict',
-          422: 'Invalid request',
-          429: 'Job limit reached',
-          503: 'Service unavailable',
-        } as Record<number, string>
-      )[status] ?? 'Request failed',
+      message ||
+        (
+          {
+            401: 'Check the bearer token',
+            403: 'Access denied',
+            404: 'Resource unavailable',
+            409: 'Version or cursor conflict',
+            422: 'Invalid request',
+            429: 'Job limit reached',
+            503: 'Service unavailable',
+          } as Record<number, string>
+        )[status] ||
+        'Request failed',
     )
+    this.recovery = recovery
     this.status = status
     this.requestId = requestId
   }
+}
+
+const safeText = (value: unknown) =>
+  typeof value === 'string' && value.length <= 240 && !/[\x00-\x1f\x7f]/.test(value) ? value : ''
+
+export function apiNotice(error: unknown, fallback: string) {
+  if (!(error instanceof ApiError)) return fallback
+  return [error.message, error.recovery, error.requestId && 'Request ' + error.requestId]
+    .filter(Boolean)
+    .join(' · ')
 }
 
 function snapshot(input: unknown): Snapshot {
@@ -115,17 +130,24 @@ export class Client {
     })
     if (!r.ok) {
       const error = await r.json().catch(() => null)
-      throw new ApiError(
-        r.status,
-        typeof error?.request_id === 'string' && /^[a-f0-9]{32}$/.test(error.request_id)
-          ? error.request_id
-          : '',
+      const id = [error?.request_id, r.headers.get('X-Request-ID')].find(
+        (value) => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value),
       )
+      throw new ApiError(r.status, id ?? '', safeText(error?.message), safeText(error?.recovery))
     }
     return r
   }
-  async submit(scenario: Sample, request_key: string, signal: AbortSignal) {
-    return parse('Job', await (await this.request('jobs', signal, { scenario, request_key })).json())
+  async submit(scenario: Sample, request_key: string, signal: AbortSignal, live = false) {
+    return parse(
+      'Job',
+      await (
+        await this.request('jobs', signal, {
+          scenario,
+          request_key,
+          ...(live ? { connection: 'google' } : {}),
+        })
+      ).json(),
+    )
   }
   async command(id: string, body: Command, signal: AbortSignal) {
     return parse('Job', await (await this.request('jobs/' + id + '/commands', signal, body)).json())

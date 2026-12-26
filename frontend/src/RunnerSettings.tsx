@@ -30,7 +30,8 @@ async function namespace(base: string, token: string) {
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 export function RunnerSettings({ config, apply }: { config: Config; apply: (v: Config) => void }) {
-  const [enabled, mode] = useState(config.enabled)
+  const [mode, chooseMode] = useState(config.live ? 'live' : config.enabled ? 'api' : 'local')
+  const enabled = mode !== 'local'
   const [base, url] = useState(config.base)
   const [token, secret] = useState(config.token)
   const [session, consent] = useState(config.enabled)
@@ -49,9 +50,11 @@ export function RunnerSettings({ config, apply }: { config: Config; apply: (v: C
         say('No saved token for this API origin.')
         return
       }
-      say(action === 'load'
-        ? 'Loaded into memory. Save runner to use this credential.'
-        : 'Saved credential removed. An active session continues until you switch to Local sample.')
+      say(
+        action === 'load'
+          ? 'Loaded into memory. Save runner to use this credential.'
+          : 'Saved credential removed. An active session continues until you switch to Local sample.',
+      )
     } catch {
       secret('')
       say('Secure storage unavailable. No changes confirmed.')
@@ -71,6 +74,8 @@ export function RunnerSettings({ config, apply }: { config: Config; apply: (v: C
         } catch {
           return say('Use http://127.0.0.1 or http://localhost with a local port.')
         }
+        if (mode === 'live' && normalized !== 'http://127.0.0.1:8000')
+          return say('Live Google Workspace requires http://127.0.0.1:8000.')
         if (enabled && /[\x00-\x1f\x7f]/.test(token))
           return say('Bearer tokens cannot contain control characters.')
         if (enabled && !token.trim()) return say('Enter a bearer token.')
@@ -91,13 +96,21 @@ export function RunnerSettings({ config, apply }: { config: Config; apply: (v: C
               await vault(normalized, 'save', credential)
               saved = true
             } catch {
-              return say('Secure storage failed. Runner unchanged. Deselect secure storage for memory-only use.')
+              return say(
+                'Secure storage failed. Runner unchanged. Deselect secure storage for memory-only use.',
+              )
             }
           }
           if (!form.isConnected) return
           secret(credential)
-          apply({ scope, enabled, base: normalized, token: credential })
-          say(saved ? 'Credential saved securely for this API origin.' : enabled ? 'Runner saved for this session.' : 'Local sample enabled.')
+          apply({ scope, enabled, live: mode === 'live', base: normalized, token: credential })
+          say(
+            saved
+              ? 'Credential saved securely for this API origin.'
+              : enabled
+                ? 'Runner saved for this session.'
+                : 'Local sample enabled.',
+          )
         } catch {
           say('Could not configure the runner.')
         } finally {
@@ -109,14 +122,15 @@ export function RunnerSettings({ config, apply }: { config: Config; apply: (v: C
         <label>
           Runner mode
           <select
-            value={enabled ? 'api' : 'local'}
+            value={mode}
             onChange={(e) => {
-              mode(e.target.value === 'api')
+              chooseMode(e.target.value)
               say('')
             }}
           >
             <option value="local">Local sample</option>
             <option value="api">Synthetic API</option>
+            <option value="live">Live Google Workspace</option>
           </select>
         </label>
         {enabled && (
@@ -151,12 +165,20 @@ export function RunnerSettings({ config, apply }: { config: Config; apply: (v: C
             {isTauri() ? (
               <>
                 <label className="toggle">
-                  <input type="checkbox" checked={remember} onChange={(e) => persist(e.target.checked)} />
+                  <input
+                    type="checkbox"
+                    checked={remember}
+                    onChange={(e) => persist(e.target.checked)}
+                  />
                   Save or replace token in Keychain or Credential Manager
                 </label>
                 <div className="buttons">
-                  <button type="button" onClick={() => manage('load')}>Load saved token</button>
-                  <button type="button" onClick={() => manage('forget')}>Forget saved token</button>
+                  <button type="button" onClick={() => manage('load')}>
+                    Load saved token
+                  </button>
+                  <button type="button" onClick={() => manage('forget')}>
+                    Forget saved token
+                  </button>
                 </div>
               </>
             ) : (

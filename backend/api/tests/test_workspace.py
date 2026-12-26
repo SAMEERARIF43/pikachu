@@ -96,6 +96,7 @@ class GoogleMock:
         return httpx.Response(
             200,
             json={
+                "id": "a",
                 "messages": [
                     {
                         "id": "sample_message",
@@ -106,7 +107,7 @@ class GoogleMock:
                         },
                         "snippet": "UNTRUSTED_CANARY",
                     }
-                ]
+                ],
             },
         )
 
@@ -392,3 +393,215 @@ def test_calendar_disconnect_fences_gmail_and_logs_omit_provider_urls(workspace,
     brief = client.get(artifact(client, second, "brief"), headers=ADMIN).json()
     assert [row["kind"] for row in brief["evidence"]] == ["calendar"]
     assert "Calendar access changed" in brief["missing_context"][0]
+
+
+def test_t11_provider_budget_and_timeout_release_slots(workspace, monkeypatch):
+    client, db, reader, mock, _ = workspace
+    connect(client, mock, "calendar")
+    connect(client, mock, "gmail")
+    url = job(client)
+    step(db, reader)
+    monkeypatch.setenv("PEBBLE_DAILY_PROVIDER_LIMIT", str(len(mock.records)))
+    before = list(mock.records)
+    step(db, reader)
+    assert mock.records == before
+    assert client.get(url, headers=ADMIN).json()["state"] == "partial"
+    rejected = client.post(
+        "/v1/jobs",
+        headers=ADMIN,
+        json={
+            "connection": "google",
+            "request_key": "budget-blocked",
+        },
+    )
+    assert rejected.status_code == 429
+    assert rejected.headers["X-Request-ID"] == rejected.json()["request_id"]
+
+    monkeypatch.setenv("PEBBLE_DAILY_PROVIDER_LIMIT", "500")
+    monkeypatch.setenv("PEBBLE_PROVIDER_TIMEOUT_SECONDS", "1")
+    monkeypatch.setenv("PEBBLE_RUNNING_LIMIT", "1")
+    timeout_job = job(client, "timeout")
+    step(db, reader)
+
+    async def stall(_request):
+        import asyncio
+
+        await asyncio.sleep(30)
+
+    reader.transport = httpx.MockTransport(stall)
+    start = time.monotonic()
+    step(db, reader)
+    assert time.monotonic() - start < 5
+    brief = client.get(artifact(client, timeout_job, "brief"), headers=ADMIN).json()
+    assert "deadline" in brief["missing_context"][0]
+    assert client.get(timeout_job, headers=ADMIN).json()["state"] == "partial"
+    reader.transport = httpx.MockTransport(mock.handle)
+    another = job(client, "slot-released")
+    step(db, reader)
+    step(db, reader)
+    assert client.get(another, headers=ADMIN).json()["state"] == "completed"
+
+
+@pytest.mark.parametrize("flag", ["PEBBLE_KILL_SWITCH", "PEBBLE_LIVE_GOOGLE_DISABLED"])
+def test_kill_switch_rejects_submissions_and_keeps_cleanup(workspace, monkeypatch, flag):
+    client, db, reader, mock, _ = workspace
+    connect(client, mock, "calendar")
+    connect(client, mock, "gmail")
+    url = job(client)
+    step(db, reader)
+    record = client.post(
+        "/v1/memory", headers=ADMIN, json={"kind": "fact", "value": "sample"}
+    ).json()
+    _, pending = begin(client, "gmail")
+    old = list(mock.records)
+    monkeypatch.setenv(flag, "true")
+    response = client.post(
+        "/v1/jobs",
+        headers=ADMIN,
+        json={
+            "request_key": "never",
+            "connection": "google",
+        },
+    )
+    assert response.status_code == 503
+    assert response.json()["request_id"] == response.headers["X-Request-ID"]
+    assert (
+        client.post(
+            "/v1/connections",
+            headers=ADMIN,
+            json={
+                "service": "gmail",
+                "scope": SCOPES["gmail"],
+                "account": ACCOUNT,
+            },
+        ).status_code
+        == 503
+    )
+    assert (
+        client.get(CONSENT, params={"code": "gmail", "state": pending["state"]}).status_code == 503
+    )
+    step(db, reader)
+    assert mock.records == old
+    assert client.get(url, headers=ADMIN).json()["state"] == "failed"
+    assert client.delete(url, headers=ADMIN).status_code == 204
+    assert client.delete("/v1/memory/" + record["id"], headers=ADMIN).status_code == 204
+    for grant in client.get("/v1/connections", headers=ADMIN).json()["items"]:
+        assert client.delete("/v1/connections/" + grant["id"], headers=ADMIN).status_code == 204
+    response = client.post("/v1/jobs", headers=ADMIN, json={"request_key": "synthetic"})
+    assert response.status_code == (503 if flag == "PEBBLE_KILL_SWITCH" else 202)
+
+
+@pytest.mark.parametrize("field", ["attendee", "timestamp", "meeting", "source", "message_id"])
+def test_t12_live_rejects_seeded_output_and_keeps_valid_prior(workspace, monkeypatch, field):
+    from src import live
+
+    client, db, reader, mock, _ = workspace
+    connect(client, mock, "calendar")
+    connect(client, mock, "gmail")
+    good = job(client, "good")
+    step(db, reader)
+    step(db, reader)
+    endpoint = artifact(client, good, "brief")
+    original = client.get(endpoint, headers=ADMIN).json()
+    generate = live.live_brief
+
+    def bad(job_row, checkpoint, artifact_id, stamp):
+        candidate = generate(job_row, checkpoint, artifact_id, stamp)
+        if field == "attendee":
+            candidate["meeting"]["participants"].append("fabricated@example.com")
+        elif field == "timestamp":
+            candidate["evidence"][0]["timestamp_utc"] = "2040-12-25T10:00:00Z"
+        elif field == "meeting":
+            candidate["meeting"]["event_id"] = "wrong-meeting"
+        elif field == "source":
+            candidate["evidence"][1]["source_id"] = "wrong-gmail"
+        else:
+            candidate["draft"]["message_id"] = None
+        return candidate
+
+    monkeypatch.setattr(live, "live_brief", bad)
+    suspect = job(client, "suspect")
+    step(db, reader)
+    step(db, reader)
+    failed = client.get(suspect, headers=ADMIN).json()
+    assert failed["state"] == "failed" and failed["artifacts"] == []
+    assert client.get(endpoint, headers=ADMIN).json() == original
+
+
+def test_audit_canaries_never_reach_structured_logs(workspace, caplog):
+    import json
+
+    client, db, reader, mock, _ = workspace
+    with caplog.at_level("INFO"):
+        assert (
+            client.get("/v1/memory", headers={"Authorization": "Bearer canary-bearer"}).status_code
+            == 401
+        )
+        _, consent = begin(client, "calendar")
+        assert client.get(
+            CONSENT, params={"state": consent["state"], "error": "access_denied"}
+        ).is_success
+        assert (
+            client.get(CONSENT, params={"state": "canary-state", "code": "canary-code"}).status_code
+            == 400
+        )
+        connect(client, mock, "calendar")
+        connect(client, mock, "gmail")
+        url = job(client, "audit")
+        step(db, reader)
+        step(db, reader)
+        memory = client.post(
+            "/v1/memory", headers=ADMIN, json={"kind": "fact", "value": "canary-memory"}
+        )
+        assert memory.status_code == 201
+        assert client.delete("/v1/memory/" + memory.json()["id"], headers=ADMIN).status_code == 204
+        draft = artifact(client, url, "draft")
+        assert client.patch(
+            draft, headers=ADMIN, json={"subject": "fixture", "body": "canary-draft"}
+        ).is_success
+        assert client.delete(url, headers=ADMIN).status_code == 204
+    for text in (
+        "canary-bearer",
+        "fixture-secret",
+        "gmail-fixture",
+        "canary-code",
+        "canary-state",
+        consent["state"],
+        "UNTRUSTED_CANARY",
+        "canary-memory",
+        "canary-draft",
+    ):
+        assert text not in caplog.text
+    lines = [
+        json.loads(record.getMessage())
+        for record in caplog.records
+        if record.name == "pebble.audit"
+    ]
+    assert {
+        "auth.reject",
+        "consent.start",
+        "consent.declined",
+        "consent.callback",
+        "job.state",
+        "memory.create",
+        "memory.delete",
+        "draft.patch",
+        "job.delete",
+    } <= {line["event"] for line in lines}
+    assert all(
+        set(line)
+        <= {
+            "timestamp_utc",
+            "event",
+            "outcome",
+            "reason",
+            "request_id",
+            "user_id",
+            "workspace_id",
+            "job_id",
+            "artifact_id",
+            "grant_id",
+            "count",
+        }
+        for line in lines
+    )

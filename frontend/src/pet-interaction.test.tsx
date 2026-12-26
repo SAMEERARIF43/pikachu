@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { EventCallback } from '@tauri-apps/api/event'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { FloatingPet } from './desktop'
 import { SampleRunner } from './runner'
@@ -37,7 +37,13 @@ function panelEvent(action: string) {
   })
 }
 
+afterEach(() => vi.unstubAllGlobals())
+
 beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  })
   vi.clearAllMocks()
   bridge.panel.clear()
 })

@@ -64,6 +64,17 @@ pub fn read(path: &Path) -> io::Result<Option<Point>> {
     )))
 }
 
+// The earlier desktop stored a comma-separated pair in app_local_data_dir.
+pub fn read_legacy(path: &Path) -> Option<Point> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > 23 {
+        return None;
+    }
+    let value = fs::read_to_string(path).ok()?;
+    let (x, y) = value.split_once(',')?;
+    Some((x.parse().ok()?, y.parse().ok()?))
+}
+
 pub fn save(path: &Path, (x, y): Point) -> io::Result<()> {
     let directory = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(directory)?;
@@ -94,6 +105,17 @@ mod tests {
         size: (1280, 1000),
     };
     const PET: Size = (128, 128);
+
+    #[test]
+    fn restores_prior_csv_coordinates_and_rejects_malformed_values() {
+        let path =
+            std::env::temp_dir().join(format!("pebble-legacy-position-{}", std::process::id()));
+        fs::write(&path, "-550,45").unwrap();
+        assert_eq!(read_legacy(&path), Some((-550, 45)));
+        fs::write(&path, "12,34,56").unwrap();
+        assert_eq!(read_legacy(&path), None);
+        fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn first_run_right_and_vertically_centered() {
