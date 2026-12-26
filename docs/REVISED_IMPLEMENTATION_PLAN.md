@@ -1,10 +1,8 @@
 # AI Desktop Pet — Revised Product Implementation and Integration
 
-## 1. Role and Objective
+**Document precedence** (highest first) — [PRD](PRD.md) for product requirements and non-negotiable safety → [v2 roadmap](IMPLEMENTATION_PLAN.md) for phases and dependencies → [companion design](REVISED_IMPLEMENTATION_PLAN.md) for UX and integration architecture → [team plan](TEAM_BUILD_PLAN.md) for ownership, milestone order and live status. Earlier documents govern conflicts.
 
-Act as a senior software architect, React developer, Tauri/Rust desktop engineer, FastAPI backend developer, AI engineer, and UI/UX designer.
-
-Review our existing AI Desktop Pet repository and implement the revised product direction according to REVISED_IMPLEMENTATION_PLAN.md.
+## 1. Companion-first experience
 
 Our goal is to build a small, intelligent desktop companion that:
 
@@ -46,7 +44,7 @@ Identify:
 
 Do not rebuild working components.
 
-Update the PRD and implementation documentation to reflect the revised product direction while retaining previous requirements.
+Resolve conflicts using the document hierarchy above. Record implementation evidence in the team plan.
 
 Create an internal implementation checklist and proceed with actual development.
 Do not stop after producing a plan.
@@ -162,7 +160,7 @@ Include:
 - Pause and resume tracking.
 - Close or minimize controls.
 
-The panel should remain compact and should not become a large dashboard by default.
+Keep the panel compact by default. Open the Phase 0 workspace for detailed evidence review and private draft editing. Hide/Remove immediately clears only the companion. Restore it from the tray or with `Ctrl+Shift+P` without interrupting active jobs.
 
 Allow users to interact with the AI companion through natural language.
 
@@ -210,14 +208,13 @@ Implement:
 - Tracking pause and resume.
 - Application exclusion rules.
 
-Do not capture by default:
+### Activity privacy boundary
 
-- Passwords.
-- Raw keystrokes.
-- Clipboard contents.
-- Screenshots.
-- Private messages.
-- Sensitive document contents.
+Activity tracking starts off. Before observing an interval or deriving any label, require explicit tracking consent, check Privacy Pause and app exclusions, then apply the mandatory blocklist. Auto-pause for password managers, banking, private or incognito browsing, DRM-protected surfaces and any unknown, mixed or unclassifiable context. Missing safety signals fail closed. Discard the affected interval without deriving a label.
+
+**Activity tracking must never collect raw window titles, full URLs, paths, query strings, fragments, screenshots, keystrokes, clipboard contents, credentials, private messages or document content.** Consent cannot override this prohibition. It applies to buffers, storage, logs, summaries and feedback.
+
+Sanitized labels require a separate opt-in, off by default. Only after all gates pass may structured metadata yield an approved base domain such as `github.com` or `youtube.com`, or an exact allowlisted project or workspace name. Never parse a title or URL to get a label. Leave safe activity unlabeled if no permitted label exists. Do not backfill earlier intervals or label AFK time.
 
 Make activity tracking transparent and user-controlled.
 
@@ -225,7 +222,7 @@ If the operating system restricts activity collection, report the limitation and
 
 ## 8. Implement Local Activity Storage
 
-Use SQLite for local activity records and preferences.
+Use the authenticated, user- and workspace-scoped SQLite WAL ledger in `backend/api/` for activity, consent and derived recaps. The separate legacy `activity.db` must never become a second writer or consent authority.
 
 Support appropriate records for:
 
@@ -250,9 +247,7 @@ Implement:
 - Activity history deletion.
 - Recovery after application restart.
 
-Keep raw activity data local by default.
-
-Only send necessary, authorized context to the backend.
+Keep activity capture, aggregation and coaching local. Send only sanitized observations to the authenticated loopback API. No external provider or feedback upload may receive tracking data. Hard deletion clears intervals, derived recaps and pending observations and fences stale writes across restarts.
 
 ## 9. Build and Integrate the FastAPI Backend
 
@@ -468,7 +463,7 @@ Handle:
 - Stale events.
 - Application restart.
 
-The pet and basic local activity tracking should remain usable when the backend is unavailable.
+Keep the pet and Northwind sample usable during outages. Continue permitted local tracking only while consent, privacy checks and immediate pause remain enforceable. Otherwise pause, discard uncertain intervals and report the gap. Revalidate the consent generation before accepting any pending observation.
 
 Clearly indicate unavailable AI or integration functionality.
 
@@ -679,9 +674,15 @@ Verify the following complete user experiences.
 
 1. Disconnect the backend.
 2. Verify the desktop pet remains available.
-3. Verify permitted local tracking continues.
+3. Verify safe local tracking continues only with valid privacy controls. Simulate unavailable consent and verify capture pauses.
 4. Reconnect the backend.
 5. Verify supported services recover without duplicate records.
+
+### Scenarios H–J — v2 capability checks
+
+- **H · Offline voice** — Disconnect the network. Verify wake, segmentation, recognition and local queue admission. Mute or pause during recognition and confirm no late job, retained audio or spoken acknowledgment. Reject false wakes.
+- **I · Teach Pebble** — Record an allowed synthetic workflow, edit it, reopen after restart and move the target window. Resolve by semantic identity. Duplicate or missing controls require review. Preview creates no job and performs no action.
+- **J · Local agent** — Exercise routing and refusal on fixtures. Reject instructions embedded in screen content. Change the target after approval and require fresh consent. Stop while offline, reconnect and verify no late action or duplicate write. Repeat with the companion hidden.
 
 ## 21. Packaging and Documentation
 
@@ -722,22 +723,16 @@ Do not publish a release without explicit authorization.
 
 ## 22. Implementation Order
 
-Execute the work in this order:
+Follow the [canonical v2 dependencies](IMPLEMENTATION_PLAN.md#pebble-v2-local-always-on-desktop-companion). The [team plan](TEAM_BUILD_PLAN.md) tracks completion and release evidence.
 
-1. Repository audit and revised plan alignment.
-2. Native desktop pet and window behavior.
-3. Pet interaction and visual states.
-4. Native activity tracking.
-5. Local SQLite persistence.
-6. FastAPI backend completion.
-7. AI conversations, feedback, and daily summaries.
-8. Durable task execution.
-9. Existing Gmail, Calendar, and meeting assistant integration.
-10. Settings, customization, and privacy controls.
-11. Full frontend and backend integration.
-12. Automated and native desktop testing.
-13. Packaging and documentation.
-14. Final product verification.
+1. Audit the current build and preserve the v1 queue, SSE recovery, offline meeting sample, Google read-only controls and private drafts.
+2. **Phases 0–1** — Pair the detailed workspace with the floating pet and compact interaction panel. Drive poses and progress from real events.
+3. **Phase 2** — Connect the native watcher to the authenticated local ledger. Show measured 12-hour and 24-hour windows separately from the scheduled end-of-day recap. Label inferences and unavailable data. Integrate privacy controls before enabling collection.
+4. **Phase 3 · Offline “Hey Pebble”** — Use OpenWakeWord → Silero VAD → local STT selected by offline accuracy and latency benchmarks (whisper.cpp, Parakeet or Moonshine) → local job queue → optional Piper TTS. Keep voice off until enabled. Show listening and processing states. Instant mic mute and Privacy Pause stop capture, clear buffers and cancel unsubmitted recognition. Never persist or log raw audio. Speech grants no approval.
+5. **Integration Milestone 3.5** — Verify native privacy, queue recovery and offline voice together against the [exit checks](TEAM_BUILD_PLAN.md#integration-milestone-35).
+6. **Phase 4 · Learn by Demonstration** — Start recording only on explicit “Teach Pebble”. Use semantic Windows UI Automation (UIA) app identity, control type, stable automation ID and name path. Never record raw X/Y pixel coordinates, screenshots or protected inputs. Apply the activity privacy gate. Compile editable, versioned SQLite Playbooks with typed variable slots. Offer dry-run previews only, pausing on missing or ambiguous matches. Saving or replaying a demonstration grants no authority.
+7. **Phase 5 · General Local Task Agent** — Try permissioned structured tools (CLI, file or MCP), then Windows UIA, then opt-in local vision only for eligible task surfaces. Vision stays outside activity tracking. Stop on ambiguity or unavailable permissions. Screen text, email, web pages and vision output are untrusted data and cannot grant authority. Require one-click human approval bound to the exact target, inputs, effect and job revision before any permitted external send, payment, credential or security change, or destructive file/system action. Reconfirm material changes. PRD exclusions still apply. Stream confirmed progress and keep Stop/Kill always visible during work, with workspace and tray access when hidden. Fence late steps and replay independently of the operator kill switch.
+8. Verify scenarios A–J and T01–T12, then package and document the candidate. Keep public distribution, hosted services and external review on the [Public Release track](IMPLEMENTATION_PLAN.md#future-public-release-track).
 
 Reuse completed functionality at every stage.
 
@@ -748,7 +743,7 @@ Continue autonomously unless genuinely blocked.
 ## 23. Engineering Constraints
 
 - Preserve all original planned functionality.
-- Follow REVISED_IMPLEMENTATION_PLAN.md.
+- Apply the document precedence above and preserve all [safety invariants](IMPLEMENTATION_PLAN.md#non-negotiable-safety-invariants).
 - Keep frontend and backend responsibilities separate.
 - Reuse existing contracts and components.
 - Preserve existing pet designs and assets.
@@ -757,7 +752,7 @@ Continue autonomously unless genuinely blocked.
 - Do not introduce fake production functionality.
 - Do not fabricate activity records or AI results.
 - Do not bypass operating-system permissions.
-- Do not collect sensitive user data without consent.
+- Consent never overrides the [activity privacy boundary](#activity-privacy-boundary).
 - Do not expose credentials.
 - Do not overwrite existing user changes.
 - Do not disable failing tests.

@@ -1,9 +1,23 @@
 # Pebble Build Plan — Developer A & Developer B
 
-Consolidated from `IMPLEMENTATION_PLAN.md`, `REVISED_IMPLEMENTATION_PLAN.md`, and `TEAM_CHECKLIST.md`.
-This is the single working plan to build against. Edit it as you go — it's meant to be changed.
+**Document precedence** (highest first) — [PRD](PRD.md) for product requirements and non-negotiable safety → [v2 roadmap](IMPLEMENTATION_PLAN.md) for phases and dependencies → [companion design](REVISED_IMPLEMENTATION_PLAN.md) for UX and integration architecture → [team plan](TEAM_BUILD_PLAN.md) for ownership, milestone order and live status. Earlier documents govern conflicts.
 
----
+**Naming** — v2 Phases 0–5 identify product features. Integration Milestone 3.5 (also called “Phase 3.5”) closes gaps between Phases 3 and 4. Sprint numbers and the older Days 8–30 checklist describe v1 pilot work. The historical [Phase 3 summary entry](../history/2026-12-26_phase3_started.md) refers to rolling summaries. v2 Phase 3 means offline voice.
+
+## Live status
+
+**Implemented** means code exists with component tests. **Integrated** requires the real user flow across the relevant layers. **Hardware-verified** requires a recorded run on a named target OS and device. Mocked IPC, browser previews and compilation alone cannot establish native behavior.
+
+Baseline at [PR #28](https://github.com/SAMEERARIF43/pikachu/pull/28), commit `01d729f`. Update each column independently with evidence. See the [integration report](../history/2026-12-26_integrate-sprint3.md) for the limits of the existing checks.
+
+| v2 feature | Implemented | Integrated | Hardware-verified |
+|---|---|---|---|
+| 0 · Workspace | React workspace and sample | Offline sample and evidence flow tested | Native accessibility pending |
+| 1 · Floating Pebble | Tauri windows, tray, drag and restore | Shell and placement combined in #28 | Click-through, display changes and shortcut conflicts pending |
+| 2 · Activity and coach | Interval API, rolling summaries and scheduled recap | Pending. Panel uses mocked commands and placeholder summaries. Native watcher missing. | Pending |
+| 3 · Offline voice | Adapter pipeline, controls and cancellation tests | Pending. Supply local models, wire indicators and mute, and test queue admission offline. | Microphone and model benchmarks pending |
+| 4 · Playbooks | [PR #25](https://github.com/SAMEERARIF43/pikachu/pull/25) contains contract and API work outside this baseline | Pending layout reconciliation, joint review and native recorder | Pending |
+| 5 · Local agent | Planned | Pending | Pending |
 
 ## 0. What we're building (one paragraph)
 
@@ -15,22 +29,19 @@ A small desktop companion ("the pet") that lives on screen, tracks permitted use
 
 | Owner | Owns | Branch prefix |
 |---|---|---|
-| **Developer A** | `frontend/` (React, Tauri/Rust native layer, pet UI, fixtures) | `feat/track-a-...` |
-| **Developer B** | `backend/api/` (FastAPI, AI services, workers, integrations) | `feat/track-b-...` |
-| **Both** | `packages/contracts/`, `docs/PRD.md` — shared schema/contract changes need both sign-offs before either side builds against them | shared PR |
-| **Unassigned — needs an owner** | `backend/native/` (Tauri/Rust native window, OS activity APIs, idle detection, local SQLite) | `feat/native-...` once assigned |
+| **Developer A** | `frontend/` and `backend/native/` — React, Tauri/Rust, pet controls, Windows activity and AFK watcher, microphone controls and future UIA recorder | `feat/track-a-...` |
+| **Developer B** | `backend/api/` — FastAPI, single authoritative authenticated SQLite WAL ledger, worker, integrations, coaching, offline voice runtime, Playbook compiler/resolver and approval enforcement | `feat/track-b-...` |
+| **Both** | Jointly review `packages/contracts/`, `docs/PRD.md` and native capabilities in `backend/native/capabilities/`. Both owners sign off before consumers adopt a schema or permission change. | Shared PR |
 
-**First real task for both of you, before any new code:** decide who takes `backend/native/`. It's currently nobody's, and it's the Watcher/tracking layer both the pet UI (A) and the AI summaries (B) depend on. Pick an owner before Sprint 3 work starts.
+A owns native implementation. Both review window labels, minimum permissions and strict CSP. B owns persistence and deletion across restarts. Keep activity observations and coaching on device.
 
----
+## 2. Before each integration milestone
 
-## 2. Day 0 — Repo audit (do this before writing anything new)
-
-Per the Revised plan's own instructions: don't rebuild what's working. Before either of you starts a feature:
+Reuse working features. The sprint lists below retain the v1 pilot checks. An open check means verification is outstanding, even where code already exists.
 
 - [ ] **Both** — Read `AGENTS.md`, `PRD.md`, `IMPLEMENTATION_PLAN.md`, `REVISED_IMPLEMENTATION_PLAN.md`, this plan, and the current frontend/backend code + git history.
 - [ ] **Both** — Produce a short list: what's Completed / Partially done / Missing, and any architectural problems or disconnects between frontend and backend.
-- [ ] **Both** — Agree on the integration base (see Sprint 2 shell history) before branching.
+- [ ] **Both** — Confirm the current main commit, directory layout and dependencies before branching.
 
 ---
 
@@ -42,7 +53,7 @@ Per the Revised plan's own instructions: don't rebuild what's working. Before ei
 - [ ] Wire visual states to real events only (idle, active, working, thinking, sleeping, listening, task-completed, notification, error, tracking-paused) — no decorative animation when nothing is happening.
 - [ ] Support reduced-motion and a static-icon fallback mode.
 - [ ] Run the offline Northwind sample with keyboard + VoiceOver; verify hide/plain-mode/draft-stays-private.
-- [ ] Replace runtime schema validation with build-time validators; remove `unsafe-eval` from CSP.
+- [ ] Verify validators still compile at build time and the CSP excludes `unsafe-eval`.
 - [ ] Keep offline sample as default; put live API/SSE behind a visible local/live toggle (synthetic data only this sprint).
 - [ ] Persist job id/request key/revision/last sequence per account; reconnect via `Last-Event-ID`; handle gaps/stale revisions.
 - [ ] Wire all six job commands (pause/resume/stop/clarify/change/retry) with pending-until-acknowledged UI.
@@ -70,10 +81,10 @@ Per the Revised plan's own instructions: don't rebuild what's working. Before ei
 ### Sprint 3 (Days 8–14) — Durable synthetic core
 
 - [x] Compare the four fixture submissions on the integration branch and the existing service on `main`. [Run results and recovery checks](../history/2026-12-26_sprint3-synthetic.md).
-- [x] Restore the durable ledger and preserve the separate local activity database. [Integration evidence](../history/2026-12-26_integrate-sprint3.md).
+- [x] Restore the durable ledger and isolate legacy activity files from authenticated data. [Integration evidence](../history/2026-12-26_integrate-sprint3.md).
 - [ ] Confirm the initial cursor behavior with Developer A. The existing service commits the queued event at sequence 1. The Sprint 3 request expects 0 on the receipt.
 - [x] `POST /v1/jobs`, `GET /v1/jobs`, `GET /v1/jobs/{id}` — authenticated, account-owned, unique scoped `request_key`, conflict handling on changed payloads.
-- [x] Durable job queue (SQLite or Postgres); commit job/dispatch records before receipt; Northwind worker with checkpoints, bounded retries, interrupted-work recovery.
+- [x] Commit job and dispatch records to SQLite WAL before issuing a receipt. Run Northwind with checkpoints, bounded retries and interrupted-work recovery.
 - [x] `GET /v1/jobs/{id}/events` — ordered per-job SSE ids, `Last-Event-ID` replay, explicit expired-cursor response; persist state+event atomically.
 - [x] `POST /v1/jobs/{id}/commands` for pause/resume/stop/clarify/change/retry — dedupe by command key, version checks, reject stale results.
 - [x] Run all four synthetic scenarios through the worker; verify persisted artifacts read back correctly; no duplicate drafts on replay.
@@ -100,15 +111,31 @@ Per the Revised plan's own instructions: don't rebuild what's working. Before ei
 
 ---
 
-## 5. Whoever takes `backend/native/` (currently unassigned)
+## 5. Current execution checklist
 
-- [ ] Native activity tracking: active app, app switching, time-in-app, sessions, idle/active periods, session start/end, app categories, optional authorized project context.
-- [ ] **Never capture by default**: passwords, raw keystrokes, clipboard, screenshots, private messages, sensitive doc contents.
-- [ ] Local SQLite: activity events, sessions, daily totals, preferences, excluded apps, tracking consent, generated summaries, sync state. Schema migrations, reliable writes, dedupe, retention config, deletion, restart recovery.
-- [ ] Tracking pause/resume and per-app exclusion rules must be real controls, not cosmetic.
-- [ ] If the OS restricts activity collection, report the limitation — never bypass OS security restrictions.
+### Integration Milestone 3.5
 
----
+Close these checks before enabling live demonstration recording. Synthetic contract and preview work can proceed while the owners verify integration.
+
+- [ ] **A · Companion** — Verify instant Hide/Remove without stopping jobs, tray and `Ctrl+Shift+P` restore, multi-monitor drag, click-through, keyboard access and plain icon mode on target hardware.
+- [ ] **A · Windows watcher** — Start tracking only after consent. Enforce immediate Privacy Pause, exclusions and mandatory auto-pause on password managers, banking, incognito, DRM, unknown or mixed contexts and missing signals. Discard unsafe minutes before deriving labels. Never collect raw window titles, full URLs, paths, query strings, fragments, screenshots, keystrokes, clipboard, credentials, private messages or document content. No setting can relax this rule.
+- [ ] **A · Activity UI** — Mount the panel and replace mocked commands with real controls. Stop capture locally first and show pending confirmation on failure. Show actual 12h/24h summaries, AFK time and the local end-of-day recap. Provide separate, default-off label consent. Only after privacy checks allow a sanitized base domain or exact allowlisted project/workspace name from structured metadata.
+- [ ] **B · Ledger** — Verify migration from the old default database path, keep legacy `activity.db` out of live capture and enforce scoped retention, deduplication and hard deletion of observations and recaps. Verify no stale replay after restart, no label backfill and at most one local recap per day.
+- [ ] **A + B · Offline voice** — A wires listening/processing indicators and instant mic mute. B benchmarks local STT with OpenWakeWord → Silero VAD → local STT → queue → optional Piper TTS. With networking disabled, prove default-off capture, zero raw audio persistence, no false-wake jobs and cancellation of late recognition on mute or Privacy Pause.
+- [ ] **Both · Exit** — Verify watcher → authenticated ledger → summary → panel, label toggling, zero outbound activity traffic, backend outage, fail-closed pause, deletion and reconnect without duplicate work. Confirm initial receipt and replay cursors. Record OS, device, commit and observed results for each hardware check.
+
+### Phase 4 · Learn by Demonstration
+
+- [ ] **Both** — Reconcile PR #25 with `backend/api/`, preserve the existing ledger and review schemas and native capabilities together.
+- [ ] **A** — Start “Teach Pebble” only on explicit request. Capture semantic Windows UI Automation (UIA) identifiers after privacy checks. Exclude raw X/Y pixel coordinates, screenshots, entered values and protected controls.
+- [ ] **B** — Compile editable SQLite Playbooks with typed variables, optimistic versions and hard deletion. Resolve targets without executing. Return a dry-run preview and pause for review on missing or ambiguous matches.
+- [ ] **Both** — Move a window, restart and replay the preview. Verify zero actions and no standing approval from recording or saving.
+
+### Phase 5 · General Local Task Agent
+
+- [ ] **B** — Route permissioned structured CLI/file/MCP tools → Windows UIA → opt-in local vision on eligible task surfaces only. Treat screen, email, web and vision text as untrusted data. Enforce one-click human approval bound to the exact target, inputs, effect and job revision for every permitted external send, payment, credential/security change or destructive file/system action. Reject stale approvals, replays and excluded actions.
+- [ ] **A** — Show the proposed effect before approval and stream confirmed steps. Keep Stop/Kill always visible during work and accessible from the workspace and tray when hidden.
+- [ ] **Both** — Test prompt injection, changed intent, stop during disconnection, duplicate delivery and the independent operator kill switch. Re-run T08–T12.
 
 ## 6. Joint exit gates (both owners sign off together)
 
@@ -140,25 +167,15 @@ Per the Revised plan's own instructions: don't rebuild what's working. Before ei
 - Preserve all previously planned functionality — nothing gets silently dropped.
 - Keep frontend/backend responsibilities separated; reuse existing contracts/components.
 - No fabricated activity records, AI results, or productivity scores.
-- No bypassing OS permissions; no collecting sensitive data without consent.
+- Respect OS permissions and the absolute [activity privacy boundary](REVISED_IMPLEMENTATION_PLAN.md#activity-privacy-boundary), even with consent.
 - No exposed credentials/tokens; no destructive git commands; no direct pushes to `main`.
 - Don't mark untested functionality as complete in status reports.
 
 ---
 
-## 8. Execution order (reference)
+## 8. Milestone order
 
-1. Repo audit (Section 2 above)
-2. Native desktop pet + window behavior
-3. Pet interaction + visual states
-4. Native activity tracking
-5. Local SQLite persistence
-6. FastAPI backend completion
-7. AI conversations, feedback, daily summaries
-8. Durable task execution
-9. Gmail/Calendar/meeting-assistant integration
-10. Settings, customization, privacy controls
-11. Full frontend/backend integration
-12. Testing (automated + native desktop)
-13. Packaging (signed/notarized DMG) + documentation
-14. Final verification against acceptance criteria (Section 25 of Revised plan)
+1. Audit the current base and reuse the v1 jobs, offline Northwind, read-only integrations and private drafts.
+2. Close [Integration Milestone 3.5](#integration-milestone-35) across v2 Phases 0–3.
+3. Integrate Phase 4 recording and dry-run previews, then Phase 5 routing and approval enforcement.
+4. Verify the [companion scenarios](REVISED_IMPLEMENTATION_PLAN.md#20-required-end-to-end-scenarios) and joint T01–T12 gates on the candidate. Keep signing, hosted services and public connector review on the [Public Release track](IMPLEMENTATION_PLAN.md#future-public-release-track).

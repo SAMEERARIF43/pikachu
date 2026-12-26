@@ -1,8 +1,17 @@
 # Pebble desktop pet assistant
 
-[docs/PRD.md](docs/PRD.md) is the product source of truth. The [implementation roadmap](docs/IMPLEMENTATION_PLAN.md#pebble-v2-local-always-on-desktop-companion) covers the v1 baseline and the six planned Pebble v2 phases. The bundled desktop sample runs offline.
+Pebble is a desktop companion. The bundled Northwind sample runs offline.
 
-[Team checklist for Days 8–30](TEAM_CHECKLIST.md) covers ownership, Stage A closeout and private beta release gates.
+## Planning documents
+
+Read these in descending order of authority. If two documents disagree, the higher one governs.
+
+1. [Product requirements](docs/PRD.md) define scope and non-negotiable safety rules.
+2. [Canonical v2 roadmap](docs/IMPLEMENTATION_PLAN.md#pebble-v2-local-always-on-desktop-companion) defines Phases 0–5, dependencies and acceptance checks.
+3. [Companion-first design](docs/REVISED_IMPLEMENTATION_PLAN.md) describes the UX and integration architecture.
+4. [Team build plan](docs/TEAM_BUILD_PLAN.md) assigns owners, orders integration milestones and tracks live status.
+
+The [Days 8–30 checklist](TEAM_CHECKLIST.md) records v1 pilot gates. For current work, see [Integration Milestone 3.5](docs/TEAM_BUILD_PLAN.md#integration-milestone-35).
 
 ## Local checks
 
