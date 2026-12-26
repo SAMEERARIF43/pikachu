@@ -234,3 +234,73 @@ uv run --locked pytest -q
 uv run --locked ruff check src tests
 uv run --locked ruff format --check src tests
 ~~~
+
+## Phase 2 local activity and coaching
+
+Run the existing API and worker against the same local SQLite WAL file and host
+time zone. Startup creates the three activity tables. Bind to 127.0.0.1, without
+a reverse proxy or network-mounted database. The activity routes require the
+existing bearer session and a loopback peer. Each user and workspace has separate
+settings, intervals and recaps. No provider credentials or model calls are needed.
+
+### Controls
+
+- `GET /v1/activity` returns `enabled`, `paused`, `labels` and an opaque
+  `generation`. All flags start false and the initial generation is null.
+- `PATCH /v1/activity` accepts any subset of those flags. Send the latest
+  generation to enable tracking, resume or enable labels. A stale opt-in returns
+  409. Reload and request fresh confirmation. Each change rotates the generation.
+  For instant Privacy Pause send only `{"paused":true}`. Stop observation locally
+  immediately and discard any in-progress minute. Disable with `{"enabled":false}`.
+  Label changes apply only to future minutes.
+- `GET /v1/activity/intervals` returns minute starts, local days, kinds and
+  nullable labels. `GET /v1/activity/recaps` returns daily active and AFK minute
+  counts and a local suggestion.
+- `DELETE /v1/activity` returns 204 after deleting all intervals and recaps
+  atomically and resetting consent. Only disabled settings with a fresh generation
+  remain to reject delayed opt-ins. Data is retained until deletion. SQLite
+  secure_delete is enabled. This does not erase external device backups.
+- The global kill switch blocks capture, coaching and new opt-ins. Inspection,
+  pause, disable and deletion remain available.
+
+### Trusted local watcher input
+
+This backend does not inspect the OS. The desktop watcher must establish all
+privacy signals for the entire minute, including AFK time. Skip mixed, unknown,
+sensitive or partially observed minutes. Treat missing signals as unknown.
+Never extract window titles, URLs, paths, query strings, document contents,
+screenshots or keystrokes. Do not derive or send labels while opted out.
+The API cannot independently verify a false assertion about an OS window.
+
+Send `POST /v1/activity/intervals` once per fully observed minute. Replace the
+illustrative start with the preceding whole Unix minute in seconds and use the
+generation held throughout that minute.
+
+```json
+{
+  "generation": "CURRENT_GENERATION",
+  "start": 1800000000,
+  "context": "browser",
+  "afk": false,
+  "private": false,
+  "banking": false,
+  "password_manager": false,
+  "drm": false,
+  "domain": "github.com"
+}
+```
+
+Only browser, editor and terminal contexts with all four risk flags explicitly
+false qualify. Private includes incognito browsing. Unknown flags, blocked
+contexts, stale generations and duplicate minutes return `{"recorded":false}`.
+Malformed fields return 422. After those checks, opted-in browser domains map
+only to github.com or youtube.com, including their subdomains. The optional
+editor `project` must match Pebble or Northwind exactly. Other labels and all
+AFK labels are null. No unfiltered metadata is persisted or sent to audit logs.
+
+The worker checks at startup and every 60 seconds. It closes each host-local day
+after a one-minute grace period at midnight, catches up after downtime or pause,
+and skips disabled accounts and empty days. A composite primary key and serialized
+writes prevent duplicate recaps. Coaching compares only recorded minutes. Gaps
+never count as AFK. Run `uv run --locked pytest -q tests/test_activity.py` for
+offline coverage.
