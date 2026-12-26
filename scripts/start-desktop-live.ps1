@@ -11,7 +11,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
     if ($Mode -eq 'build') {
-        & npm.cmd run tauri -w '@pikachu/desktop' -- build
+        & npm.cmd run desktop:build
     } else {
         & npm.cmd run desktop
     }
