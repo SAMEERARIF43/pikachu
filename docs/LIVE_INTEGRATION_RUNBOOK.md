@@ -1,6 +1,6 @@
 # Live Google Workspace integration
 
-Use a dedicated Google Cloud test project, a disposable workspace and test accounts with fictional meetings and mail. Record the desktop and API SHAs and pass, fail or blocked for each check. Use the [native checklist](../apps/desktop/MACOS_QA.md) for platform-specific verification.
+Use a dedicated Google Cloud test project, a disposable workspace and test accounts with fictional meetings and mail. Record the desktop and API SHAs and pass, fail or blocked for each check. Use the [native checklist](../frontend/MACOS_QA.md) for platform-specific verification.
 
 ## Google Cloud Console
 
@@ -27,7 +27,7 @@ Use a dedicated Google Cloud test project, a disposable workspace and test accou
 
 The merged backend at e04c1ea supports live and synthetic jobs. Supply the three GOOGLE_* settings and PEBBLE_GOOGLE_TOKEN_KEY to the backend. The latter is a Fernet key encoding 32 random bytes in URL-safe base64. The API and worker share the same key and SQLite database. Keep the key outside the database and its backups.
 
-1. Set API variables in a dedicated backend terminal using the [API template](env/api.env.example). Replace placeholders through an approved local secret store or an ignored backend env file. If using a file, verify it is ignored and that your backend launcher loads it. Generate a disposable bearer and configure its test user/workspace mapping as documented by the [API](../services/api/src/README.md).
+1. Set API variables in a dedicated backend terminal using the [API template](env/api.env.example). Replace placeholders through an approved local secret store or an ignored backend env file. If using a file, verify it is ignored and that your backend launcher loads it. Generate a disposable bearer and configure its test user/workspace mapping as documented by the [API](../backend/api/src/README.md).
 2. From the repository root, run the API preflight in that terminal. It checks presence and format without exposing values. Session JSON and credentials are verified by the API itself.
 
    ~~~sh
@@ -38,7 +38,7 @@ The merged backend at e04c1ea supports live and synthetic jobs. Supply the three
    .\scripts\check-live-oauth-env.ps1 api
    ~~~
 
-3. Run these commands from services/api in separate terminals sharing the same backend configuration. Startup creates the additional tables.
+3. Run these commands from backend/api in separate terminals sharing the same backend configuration. Startup creates the additional tables.
 
    ~~~sh
    uv sync --locked --python 3.12

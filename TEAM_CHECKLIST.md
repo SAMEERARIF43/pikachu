@@ -15,9 +15,10 @@ No joint gate below is signed off by the desktop-only changes.
 
 | Owner | Files | Responsibilities | Branch pattern |
 |---|---|---|---|
-| Track A — Person 1 | `apps/desktop/`, `fixtures/` | Desktop, UX, client security, accessibility, benchmarks and moderated sessions | `feat/track-a-...` |
-| Track B — Person 2 | `services/api/` | API, workers, AI, Google integrations, privacy, limits and recovery | `feat/track-b-...` |
+| Track A — Person 1 | `frontend/`, `fixtures/` | Desktop, UX, client security, accessibility, benchmarks and moderated sessions | `feat/track-a-...` |
+| Track B — Person 2 | `backend/api/` | API, workers, AI, Google integrations, privacy, limits and recovery | `feat/track-b-...` |
 | Both | `packages/contracts/`, `docs/PRD.md` | Shared schemas, behavior, acceptance criteria and compatibility | Separate shared PR |
+| **Needs owner** | `backend/native/` | Tauri/Rust native window, OS activity APIs, idle detection and local SQLite persistence (revised plan §4, §7, §8) | `feat/native-...` once assigned |
 
 - [ ] **Both** agree on the integration base before starting work. Include the [Sprint 2 shell](history/2026-12-24_stage-a-desktop-shell.md) and follow [AGENTS.md](AGENTS.md). Use feature branches and PRs. Never push directly to `main` or force-push.
 - [ ] **Both** approve shared changes in the PR before either track builds against them. Record both owners’ assent, including the author’s explicit sign-off and the other owner’s approving review. Merge the agreed contract first.
@@ -37,7 +38,7 @@ Start these items in parallel with synthetic development. Resolve access, privac
 
 ### Track A — Close Stage A and connect the desktop
 
-- [ ] On Apple silicon, run `cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --target aarch64-apple-darwin`. Audit the resolved Cargo tree. Record the hardware, macOS version and build.
+- [ ] On Apple silicon, run `cargo check --manifest-path backend/native/Cargo.toml --target aarch64-apple-darwin`. Audit the resolved Cargo tree. Record the hardware, macOS version and build.
 - [ ] Exercise tray actions, shortcut conflicts, drag and snap, all three sizes, monitor removal, bounds clamping and always-on-top. Verify focus stays in the active app and Escape dismisses the launcher without canceling work.
 - [ ] Run the local sample with keyboard and VoiceOver. Inspect evidence, hide the pet, switch to plain mode and confirm that the draft remains private.
 - [ ] Replace runtime schema compilation with build-time validators generated from approved schemas. Remove `unsafe-eval` from the desktop CSP and verify valid and invalid fixtures under the stricter policy.
@@ -48,13 +49,13 @@ Start these items in parallel with synthetic development. Resolve access, privac
 ### Track B — Persist and replay synthetic jobs
 
 - [x] Compare all four fixture submissions on the [integration branch](https://github.com/SAMEERARIF43/pikachu/pull/21) at `5ecbc3c` and the existing service at `5da7484`. See the [run results and recovery checks](history/2026-12-26_sprint3-synthetic.md).
-- [ ] Resolve the ledger regression on the integration branch before merging it. At `5ecbc3c` the API rejects the default database configuration, the worker ignores the configured database and all four POST receipts fail the shared Job schema. Preserve the separate activity database.
+- [x] Restore the durable ledger and preserve the separate local activity database. [Integration evidence](history/2026-12-26_integrate-sprint3.md).
 - [ ] Confirm the initial cursor behavior with Developer A. The existing service commits the queued event at sequence 1. The Sprint 3 request expects 0 on the receipt.
-- [ ] Implement authenticated FastAPI `POST /v1/jobs`, `GET /v1/jobs` and `GET /v1/jobs/{id}`. Enforce account ownership, unique scoped `request_key` values and conflict handling for changed payloads.
-- [ ] Choose SQLite or PostgreSQL for the durable job queue. Commit job and dispatch records before receipt. Run the Northwind worker with checkpoints, bounded retries and recovery of interrupted work.
-- [ ] Implement `GET /v1/jobs/{id}/events` with ordered per-job SSE IDs, `Last-Event-ID` replay and an explicit expired-cursor response. Persist each state change and its event atomically.
-- [ ] Implement `POST /v1/jobs/{id}/commands` for `pause`, `resume`, `stop`, `clarify`, `change` and `retry`. Deduplicate command keys, check expected versions and reject stale results before storing them.
-- [ ] Run all four synthetic scenarios through the worker. Verify persisted artifacts by reading them back and prevent duplicate drafts on replay.
+- [x] Implement authenticated FastAPI `POST /v1/jobs`, `GET /v1/jobs` and `GET /v1/jobs/{id}`. Enforce account ownership, unique scoped `request_key` values and conflict handling for changed payloads.
+- [x] Choose SQLite or PostgreSQL for the durable job queue. Commit job and dispatch records before receipt. Run the Northwind worker with checkpoints, bounded retries and recovery of interrupted work.
+- [x] Implement `GET /v1/jobs/{id}/events` with ordered per-job SSE IDs, `Last-Event-ID` replay and an explicit expired-cursor response. Persist each state change and its event atomically.
+- [x] Implement `POST /v1/jobs/{id}/commands` for `pause`, `resume`, `stop`, `clarify`, `change` and `retry`. Deduplicate command keys, check expected versions and reject stale results before storing them.
+- [x] Run all four synthetic scenarios through the worker. Verify persisted artifacts by reading them back and prevent duplicate drafts on replay.
 
 ### Joint exit gate
 

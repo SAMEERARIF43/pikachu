@@ -48,18 +48,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: "apps/desktop/src-tauri -> target"
+          workspaces: "backend/native -> target"
       - run: npm ci
-      # generate_context! resolves ../dist relative to src-tauri/tauri.conf.json.
-      - run: npm run build -w @pikachu/desktop
-      - run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml
-      - run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib
+      # generate_context! resolves ../../frontend/dist relative to backend/native/tauri.conf.json.
+      - run: npm run build -w @pikachu/frontend
+      - run: cargo check --manifest-path backend/native/Cargo.toml
+      - run: cargo test --manifest-path backend/native/Cargo.toml --lib
 
   backend-python:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: services/api
+        working-directory: backend/api
     steps:
       - uses: actions/checkout@v5
         with:
