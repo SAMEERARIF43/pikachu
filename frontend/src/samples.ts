@@ -1,9 +1,9 @@
 import { parse } from './contracts'
 import type { MeetingBrief, Scenario } from '@pikachu/contracts'
-import standard from '../../../fixtures/northwind/standard.json'
-import ambiguous from '../../../fixtures/northwind/ambiguous-meeting.json'
-import revoked from '../../../fixtures/northwind/revoked-gmail.json'
-import changed from '../../../fixtures/northwind/changed-intent.json'
+import standard from '../../fixtures/northwind/standard.json'
+import ambiguous from '../../fixtures/northwind/ambiguous-meeting.json'
+import revoked from '../../fixtures/northwind/revoked-gmail.json'
+import changed from '../../fixtures/northwind/changed-intent.json'
 
 export const samples = {
   standard: parse('Scenario', standard),

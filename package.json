@@ -5,16 +5,17 @@
     "node": ">=24"
   },
   "workspaces": [
-    "apps/desktop",
+    "frontend",
     "packages/contracts"
   ],
   "scripts": {
     "schema": "node packages/contracts/src/export.ts",
-    "test": "node --test packages/contracts/src/*.test.ts && npm test -w @pikachu/desktop",
-    "typecheck": "tsc --noEmit && npm run typecheck -w @pikachu/desktop",
-    "build": "npm run build -w @pikachu/desktop",
-    "dev": "npm run dev -w @pikachu/desktop",
-    "desktop": "npm run tauri -w @pikachu/desktop -- dev"
+    "test": "node --test packages/contracts/src/*.test.ts && npm test -w @pikachu/frontend",
+    "typecheck": "tsc --noEmit && npm run typecheck -w @pikachu/frontend",
+    "build": "npm run build -w @pikachu/frontend",
+    "dev": "npm run dev -w @pikachu/frontend",
+    "desktop": "cd backend/native && tauri dev",
+    "desktop:build": "cd backend/native && tauri build"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",

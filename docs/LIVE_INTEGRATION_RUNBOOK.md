@@ -1,6 +1,6 @@
 # Live Google Workspace integration
 
-Use a dedicated Google Cloud test project, a disposable workspace and test accounts with fictional meetings and mail. Record the desktop and API SHAs and pass, fail or blocked for each check. Use the [native checklist](../apps/desktop/MACOS_QA.md) for platform-specific verification.
+Use a dedicated Google Cloud test project, a disposable workspace and test accounts with fictional meetings and mail. Record the desktop and API SHAs and pass, fail or blocked for each check. Use the [native checklist](../frontend/MACOS_QA.md) for platform-specific verification.
 
 ## Google Cloud Console
 
@@ -27,7 +27,7 @@ Use a dedicated Google Cloud test project, a disposable workspace and test accou
 
 At base 3a30ca3, the API exposes synthetic jobs. It reads PEBBLE_SESSIONS for local session authentication. The GOOGLE_* names in the API example are proposed setup inputs. Confirm Dev B's merged env names, migration steps, callback, refresh-token storage and route contracts before any live run. Update the kit if those settings differ.
 
-1. Set API variables in a dedicated backend terminal using the [API template](env/api.env.example). Replace placeholders through an approved local secret store or an ignored backend env file. If using a file, verify it is ignored and that your backend launcher loads it. Generate a disposable bearer and configure its test user/workspace mapping as documented by the [API](../services/api/src/README.md).
+1. Set API variables in a dedicated backend terminal using the [API template](env/api.env.example). Replace placeholders through an approved local secret store or an ignored backend env file. If using a file, verify it is ignored and that your backend launcher loads it. Generate a disposable bearer and configure its test user/workspace mapping as documented by the [API](../backend/api/src/README.md).
 2. From the repository root, run the API preflight in that terminal. It checks presence and format without exposing values. Session JSON and credentials are verified by the API itself.
 
    ~~~sh
@@ -38,7 +38,7 @@ At base 3a30ca3, the API exposes synthetic jobs. It reads PEBBLE_SESSIONS for lo
    .\scripts\check-live-oauth-env.ps1 api
    ~~~
 
-3. Follow Dev B's merged startup and migration instructions. The base revision uses the following commands from services/api, with the API and worker in separate terminals sharing the same backend configuration.
+3. Follow Dev B's merged startup and migration instructions. The base revision uses the following commands from backend/api, with the API and worker in separate terminals sharing the same backend configuration.
 
    ~~~sh
    uv sync --locked --python 3.12

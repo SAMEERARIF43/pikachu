@@ -1,20 +1,20 @@
 {
-  "$schema": "../../../node_modules/@tauri-apps/cli/config.schema.json",
+  "$schema": "../../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Pebble",
   "version": "0.1.0",
   "identifier": "app.pebble.desktop",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "npm run dev --prefix ../../frontend",
     "devUrl": "http://127.0.0.1:1420",
-    "beforeBuildCommand": "npm run build",
-    "frontendDist": "../dist"
+    "beforeBuildCommand": "npm run build --prefix ../../frontend",
+    "frontendDist": "../../frontend/dist"
   },
   "app": {
     "macOSPrivateApi": true,
     "windows": [
       {
         "label": "main", "title": "Pebble", "center": true,
-        "width": 920, "height": 676, "minWidth": 390, "minHeight": 480, "focus": false
+        "width": 460, "height": 560, "visible": false, "minWidth": 390, "minHeight": 480, "focus": false
       },
       {
         "label": "pet", "title": "Pebble companion", "url": "index.html",

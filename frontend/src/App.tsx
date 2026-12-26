@@ -189,6 +189,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
   const pose = currentPose()
   function settings() {
     show('Appearance')
+    announce('')
     remember(page)
     go('settings')
   }
@@ -226,6 +227,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
   }
   const error = useDesktop(prefs, pose, pet, (action) => {
     if (action === 'visibility') set((old) => ({ ...old, hidden: !old.hidden }))
+    if (action === 'hide') set((old) => ({ ...old, hidden: true }))
     if (action === 'plain') set((old) => ({ ...old, plain: !old.plain }))
     if (action === 'active') activity('Active')
     if (action === 'launcher') launcher()
@@ -491,13 +493,16 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                         const delta = d[e.key]
                         if (delta) {
                           e.preventDefault()
-                          void invoke('nudge', { dx: delta[0], dy: delta[1] })
+                          void invoke('nudge', { dx: delta[0], dy: delta[1] }).catch(() =>
+                            announce('Keyboard positioning is unavailable. Drag the pet to move it.'),
+                          )
                         }
                       }}
                     >
                       Move pet with arrow keys
                     </button>
                   )}
+                  {message && <p role="status">{message}</p>}
                   <p>
                     Appearance and draft edits stay on this device. Synthetic API jobs persist on the
                     local server.

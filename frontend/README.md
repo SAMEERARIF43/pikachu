@@ -4,7 +4,7 @@ The default **Local sample** uses fictional Northwind data without a backend or
 credentials. **Synthetic API** connects only to a loopback service using a
 disposable bearer token. Its jobs, briefs and Gmail-revocation scenario are
 scripted simulations; they are not Google retrieval or AI-generated results.
-See the [service instructions](../../services/api/src/README.md) to run the API
+See the [service instructions](../../backend/api/src/README.md) to run the API
 and worker and the [Apple silicon checklist](MACOS_QA.md) for native testing.
 
 ## Google OAuth build configuration
@@ -21,7 +21,7 @@ changing the value. Without it, native consent fails closed. Local sample needs 
 export VITE_GOOGLE_CLIENT_ID='your-client-id.apps.googleusercontent.com'
 npm run desktop
 # For packaging, run in a shell with the same export.
-npm run tauri -w @pikachu/desktop -- build
+npm run desktop:build
 ```
 
 Calendar consent requests only `https://www.googleapis.com/auth/calendar.events.readonly`.
@@ -57,10 +57,10 @@ does not establish native startup, tray, dragging or shortcut behavior.
 With the prerequisites available, from the repository root run:
 
 ```sh
-cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml
-cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
-cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check
-cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo check --manifest-path backend/native/Cargo.toml
+cargo test --manifest-path backend/native/Cargo.toml
+cargo fmt --manifest-path backend/native/Cargo.toml -- --check
+cargo clippy --manifest-path backend/native/Cargo.toml --all-targets -- -D warnings
 ```
 
 `cargo fmt` and `cargo clippy` require the corresponding Rust components. Run

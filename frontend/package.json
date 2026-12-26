@@ -1,5 +1,5 @@
 {
-  "name": "@pikachu/desktop",
+  "name": "@pikachu/frontend",
   "private": true,
   "type": "module",
   "dependencies": {
@@ -28,7 +28,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "build": "vite build",
     "dev": "vite",
-    "test": "vitest run",
+    "test": "NODE_OPTIONS=--no-experimental-webstorage vitest run",
     "tauri": "tauri"
   }
 }

@@ -62,15 +62,15 @@ export function useDesktop(prefs: Preferences, pose: Pose, pet: Pet, panel: (act
       setError('Settings could not be saved on this device.')
     }
   }, [prefs])
-  const { size, ready, hidden, onTop } = prefs
+  const { size, hidden, onTop } = prefs
   useEffect(() => {
     if (isTauri())
       void invoke('configure_pet', {
         size,
-        hidden: hidden || !ready,
+        hidden,
         onTop,
       }).catch(() => setError('Could not update the floating pet.'))
-  }, [size, ready, hidden, onTop])
+  }, [size, hidden, onTop])
   useEffect(() => {
     if (!isTauri()) return
     const unlisten = listen<string>('panel', (e) => callback.current(e.payload))
@@ -115,6 +115,7 @@ export function FloatingPet() {
       className={'floating' + (prefs.reduced ? ' reduced' : '')}
       aria-label={'Open ' + prefs.name}
       onPointerDown={(e) => {
+        if (e.button !== 0) return
         dragging.current = false
         start.current = [e.screenX, e.screenY]
         e.currentTarget.setPointerCapture(e.pointerId)
@@ -125,8 +126,14 @@ export function FloatingPet() {
         if (Math.hypot(e.screenX - x, e.screenY - y) > 4) {
           start.current = null
           dragging.current = true
-          void getCurrentWindow().startDragging()
+          void getCurrentWindow().startDragging().catch(() => {
+            start.current = null
+          })
         }
+      }}
+      onPointerCancel={() => {
+        dragging.current = true
+        start.current = null
       }}
       onPointerUp={() => {
         start.current = null

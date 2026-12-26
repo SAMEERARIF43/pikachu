@@ -26,11 +26,11 @@ rustc -Vv
 rustup target add aarch64-apple-darwin
 npm ci
 npm run build
-cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --target aarch64-apple-darwin
+cargo check --manifest-path backend/native/Cargo.toml --target aarch64-apple-darwin
 npm run desktop
 ```
 
-Require arm64 and a successful check. Repeat the checks in a release build with `npm run tauri -w @pikachu/desktop -- build --target aarch64-apple-darwin --no-bundle`. Run the executable under `apps/desktop/src-tauri/target/aarch64-apple-darwin/release/` named in Cargo.toml. Check Web Inspector for CSP violations and dynamic evaluation errors.
+Require arm64 and a successful check. Repeat the checks in a release build with `npm run desktop:build -- --target aarch64-apple-darwin --no-bundle`. Run the executable under `backend/native/target/aarch64-apple-darwin/release/` named in Cargo.toml. Check Web Inspector for CSP violations and dynamic evaluation errors.
 
 ## Native controls
 
@@ -42,7 +42,7 @@ Require arm64 and a successful check. Repeat the checks in a release build with 
 
 - Enable Keyboard navigation in System Settings and VoiceOver with Command+F5. Use Tab, Shift+Tab, Space, Return and Escape. Enable Hide pet, Reduced motion and Plain icon. Verify focus rings and spoken control labels, single status announcements, no motion and no color-only information.
 - In both modes run a brief, inspect evidence, verify Alex Lee is absent, edit and copy the private draft. Confirm “Private draft — Nothing sent” is announced. Shift+Return must insert a newline.
-- For Synthetic API follow [the local service instructions](../../services/api/src/README.md). Use Settings → Runner mode → Synthetic API, enter the loopback origin and disposable token, then Save runner. Submit twice rapidly and check one job and draft. Kill the worker after calendar search, quit the app, restart both. Confirm a snapshot reload, a Last-Event-ID equal to the saved cursor, strictly newer events and one result. Repeat with another authenticated desktop session against the same database.
+- For Synthetic API follow [the local service instructions](../../backend/api/src/README.md). Use Settings → Runner mode → Synthetic API, enter the loopback origin and disposable token, then Save runner. Submit twice rapidly and check one job and draft. Kill the worker after calendar search, quit the app, restart both. Confirm a snapshot reload, a Last-Event-ID equal to the saved cursor, strictly newer events and one result. Repeat with another authenticated desktop session against the same database.
 - Pause, resume through queued, clarify an ambiguous request and change Northwind to Alpine. Check the current result contains no Northwind evidence. Stop the API while a job is paused. Choose Stop and confirm “Stop pending confirmation” and last contact survive relaunch. Restore the API, retry and verify stopped before starting the worker. Verify no further step. Check revoked Gmail remains partial.
 
 ## Idle CPU
@@ -81,7 +81,7 @@ Keep a pass, fail or blocked entry per check with build, date, tester, device, e
 1. Before building, configure the same **public** VITE_GOOGLE_CLIENT_ID in the Vite and Cargo build environments. Use a registered testing client with exactly the selected API origin plus /v1/connections/callback. Do not use a client secret. Run the following on the Mac.
 
 ```sh
-cd apps/desktop/src-tauri
+cd backend/native
 cargo check --target aarch64-apple-darwin
 cargo test --lib --target aarch64-apple-darwin
 ```

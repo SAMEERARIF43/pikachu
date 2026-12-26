@@ -1,13 +1,13 @@
 # Sprint 3 · synthetic meeting service
 
-Run from `services/api` in a full checkout with Python 3.12+ and uv. The API and worker read the shared schema and fixtures directly. Run only on loopback with fictional inputs. No desktop wiring, provider calls, email delivery or cloud services are involved.
+Run from `backend/api` in a full checkout with Python 3.12+ and uv. The API and worker read the shared schema and fixtures directly. Run only on loopback with fictional inputs. No desktop wiring, provider calls, email delivery or cloud services are involved.
 
 ## Start locally
 
 In terminal one, install the locked dependencies, create a temporary bearer session and start the API in the background. Keep this shell for the example requests.
 
 ```sh
-cd services/api
+cd backend/api
 uv sync --locked --python 3.12
 source .venv/bin/activate
 export PEBBLE_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
@@ -19,7 +19,7 @@ api_pid=$!
 In terminal two, start the independent worker.
 
 ```sh
-cd services/api
+cd backend/api
 .venv/bin/python -m src.worker
 ```
 
@@ -42,7 +42,7 @@ Use a new request key to create another job. Stop the worker with Ctrl+C and run
 
 - Each token maps to one server-configured pair of user and workspace IDs. Use a JSON object mapping random tokens of at least 32 characters to two-element string arrays in `PEBBLE_SESSIONS`. Restart the API to rotate or remove entries. This local allowlist has no automatic expiry. The worker needs no bearer. Never commit tokens.
 - Every request uses `Authorization: Bearer <token>`. The API rejects extra body fields including workspace IDs. Credential-free CORS preflights are allowed for the localhost and 127.0.0.1 Vite origins on port 1420 and the local Tauri origins in `src/api.py`. Use streaming fetch so the desktop can set Authorization and Last-Event-ID.
-- Both processes default to `services/api/pebble.sqlite3` with WAL and foreign keys. Set the same `PEBBLE_DATABASE_URL` in both processes to override it, for example `sqlite:////tmp/pebble-demo.sqlite3`. Use a file shared by both processes. The service bootstraps tables on an empty database. The non-SQLite lock path is for future integration and has not been tested with PostgreSQL.
+- Both processes default to `backend/api/pebble.sqlite3` with WAL and foreign keys. Set the same `PEBBLE_DATABASE_URL` in both processes to override it, for example `sqlite:////tmp/pebble-demo.sqlite3`. Use a file shared by both processes. The service bootstraps tables on an empty database. The non-SQLite lock path is for future integration and has not been tested with PostgreSQL.
 - Each worker tick reads due tickets and rechecks state, version, step and available capacity inside the write transaction. Only a small synthetic step runs under the write lock. A committed job has either a pending checkpoint or a final outcome. Crashes before commit roll back the entire step. Transient step timeouts or connection failures allow two persisted retries with backoff and jitter. Database interruptions back off between polls. External I/O would require a separate claim and lease design.
 - Two jobs per user may be running across all their workspaces. More jobs stay queued. The factory defaults to 20 unfinished jobs per user, including paused or waiting jobs. Clarifications expire after 24 hours. Artifact reads expire after 30 days. Physical retention purges are future work. Set `PEBBLE_STEP_SECONDS` on the worker to adjust the 0.25 s checkpoint interval (0–10 seconds).
 
@@ -99,7 +99,7 @@ Set all four Google variables to use live mode. Missing or invalid Google
 settings close the live submission and consent routes with 503. The API does
 not source env files. Keep the Fernet key outside the SQLite file and its
 backups. Reconnect Google grants when replacing the key. Run the following
-from services/api in separate configured backend terminals.
+from backend/api in separate configured backend terminals.
 
 ~~~sh
 uv sync --locked --python 3.12
