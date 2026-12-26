@@ -304,3 +304,96 @@ and skips disabled accounts and empty days. A composite primary key and serializ
 writes prevent duplicate recaps. Coaching compares only recorded minutes. Gaps
 never count as AFK. Run `uv run --locked pytest -q tests/test_activity.py` for
 offline coverage.
+
+## Phase 3 · offline voice
+
+Voice is off on every API start. Use one API process bound to loopback, one
+SQLite WAL ledger and the existing separate worker. Do not proxy these routes.
+The worker only receives a normal validated Northwind meeting-brief job.
+Microphone access, inference and playback stay in the local API process.
+
+### Provisioning
+
+Prepare a trusted local environment **before** launch. The base locked API
+environment runs all fake-adapter tests without audio packages. For hardware,
+install compatible local wheels for sounddevice and NumPy, a working PortAudio
+driver with microphone permission, OpenWakeWord with ONNX Runtime, PyTorch for
+Silero, the selected offline STT binding, and optionally Piper and an output
+device. Keep assets outside Git in a private, read-only directory, for example:
+
+```text
+voice-assets/
+  wake/hey_pebble.onnx
+  wake/melspectrogram.onnx
+  wake/embedding_model.onnx
+  vad/silero_vad.jit
+  stt/<chosen-engine>/    # local weights, config and tokenizer as required
+  piper/voice.onnx        # optional
+  piper/voice.onnx.json
+```
+
+Supply your own trained Hey Pebble wake model with prediction key
+`hey_pebble`. Verify model provenance, hashes and licenses offline. No asset
+discovery, download, hub lookup or fallback to hosted inference is provided.
+Disable network access and telemetry for the runtime. Use explicit local paths
+for **all** model components. Keep model caches, dumps and temporary audio files
+disabled. Benchmark whisper.cpp, Parakeet or Moonshine locally for latency,
+false accepts and transcript accuracy before selecting the recognizer.
+
+### Adapter integration
+
+The default `src.api:create_app` has no voice factory and returns 503 on enable.
+Supply a trusted local Python composition root to uvicorn instead. This example
+shows the integration boundary with preloaded dependencies supplied by the host.
+
+```python
+from src.api import create_app
+from src.voice import Adapters
+from src.voice_models import LocalMic, OpenWakeWord, Piper, SileroVAD
+
+
+def build_api(new_wake, new_vad, recognize, piper=None, play_chunk=None):
+    def make_voice():
+        wake = OpenWakeWord(new_wake())
+        speech = SileroVAD(new_vad())
+        reply = Piper(piper, play_chunk) if piper is not None else None
+        return Adapters(LocalMic(), wake, speech, recognize, reply)
+
+    return create_app(voice_factory=make_voice)
+```
+
+Use fresh or fully reset model state on each enable. Load the Silero model
+locally in evaluation mode. The microphone reads 160 ms blocks of mono signed
+16-bit PCM at 16 kHz. The VAD consumes five 512-sample windows per block.
+The injected `LocalSTT` callable receives a borrowed mutable PCM bytearray
+and a cancellation event. Return `(text, calibrated_confidence)` in [0, 1].
+Interrupt decoding when signalled, wipe private copies and discard all references.
+Never print transcripts or write WAV files. A late return is fenced even if
+the engine ignores cancellation. The optional Piper sink must play each chunk
+locally without file output. Only the fixed queue acknowledgment is spoken.
+
+### Authenticated loopback controls
+
+- `GET /v1/voice` returns `available` (factory configured) and `state`.
+  States are `off`, `starting`, `waiting` for wake, `listening` for speech,
+  `processing`, `muted` and `stop_unconfirmed`. No audio upload route exists.
+- `POST /v1/voice/enable` explicitly enables or re-arms capture. Only one
+  authenticated owner can hold the microphone. Privacy Pause blocks enable.
+- `POST /v1/voice/mute` and `POST /v1/voice/disable` discard pending audio,
+  signal cancellation and close capture. Retry a stop if shutdown is unconfirmed.
+  Already submitted jobs retain their usual stop controls.
+- `PATCH /v1/activity` with `{"paused":true}` stops voice too. Resuming tracking
+  requires a separate voice enable to restart capture. The global kill switch
+  blocks enable and queue submission. Mute and disable remain available.
+
+The initial wake threshold is 0.85. No speech within about three seconds,
+fewer than two voiced blocks, or a segment lasting about ten seconds is
+discarded. Four silent blocks end an utterance. Recognition requires at least
+0.90 confidence and an exact supported phrase such as “Prepare my meeting
+brief”. Tune against real hardware before pilot use. Voice uses the typed
+`Submit` and ledger admission checks. It cannot grant approval, choose Google,
+invoke commands or authorize sends. Unsupported speech is discarded. Audit
+events contain codes and opaque owner identifiers only.
+
+Run `uv run --locked pytest -q tests/test_voice.py` to exercise the pipeline
+with synthetic PCM, local adapter doubles and outbound socket guards.

@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import time
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import FastAPI, Header, Query, Request
@@ -25,6 +26,7 @@ from .google import GoogleConfig, GoogleReader
 from .ledger import apply, get_artifact, owned, snapshot, submit
 from .limits import bound, require_enabled, validate_limits
 from .protocol import Command, Owner, Problem, Submit
+from .voice import voice_routes
 from .workspace import digest, unconfigured, workspace_routes
 
 LOCAL_ORIGINS = [
@@ -113,8 +115,19 @@ def create_app(
     sessions: dict[str, tuple[str, str]] | None = None,
     active_limit: int | None = None,
     google: GoogleReader | None = None,
+    voice_factory=None,
 ):
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    @asynccontextmanager
+    async def lifespan(app):
+        try:
+            yield
+        finally:
+            voice = app.state.voice
+            if voice.owner:
+                await run_in_threadpool(voice.stop, voice.owner, "off")
+                await run_in_threadpool(voice.join, 2)
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     validate_limits()
     active_limit = active_limit if active_limit is not None else bound("PEBBLE_UNFINISHED_LIMIT")
     logging.getLogger("uvicorn.access").disabled = True
@@ -208,6 +221,8 @@ def create_app(
             }.get(getattr(request.scope.get("route"), "name", None))
             if event_name and response.status_code < 400:
                 audit(event_name, owner=getattr(request.state, "owner", None))
+                if event_name == "activity.settings":
+                    await run_in_threadpool(app.state.voice.privacy_changed, owner)
         finally:
             request_deadline.reset(deadline_marker)
             request_id.reset(marker)
@@ -298,5 +313,6 @@ def create_app(
             return get_artifact(session, request.state.owner, artifact_id)
 
     activity_routes(app, db)
+    voice_routes(app, db, active_limit, voice_factory)
     workspace_routes(app, db, google, session_owners)
     return app
