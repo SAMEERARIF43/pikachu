@@ -120,14 +120,16 @@ export function FloatingPet() {
     let generation = 0
     function refresh() {
       const request = ++generation
-      void petMask(root!)
-        .then((mask) => {
-          if (request === generation) return invoke('pet_mask', { mask })
+      void invoke<number>('pet_mask', { mask: null })
+        .then(async (epoch) => ({ epoch, mask: await petMask(root!) }))
+        .then(({ epoch, mask }) => {
+          if (request === generation) return invoke('pet_mask', { mask, epoch })
         })
         .catch(() => console.warn('Could not refresh companion hit area.'))
     }
     const observer = new ResizeObserver(refresh)
     observer.observe(root)
+    refresh()
     return () => {
       generation++
       observer.disconnect()

@@ -6,6 +6,8 @@
     "core:event:allow-unlisten",
     "core:event:allow-emit-to",
     "allow-configure-pet",
+    "allow-watch-control",
+    "allow-watch-sample",
     "allow-nudge",
     "allow-dismiss",
     "allow-credential",

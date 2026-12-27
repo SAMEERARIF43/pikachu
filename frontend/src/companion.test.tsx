@@ -55,3 +55,25 @@ it('shows the tray fallback when the restore shortcut is unavailable', async () 
   expect(await screen.findByRole('alert')).toHaveTextContent('Ctrl+Shift+P unavailable')
   expect(screen.getByRole('button', { name: 'Try sample' })).toBeEnabled()
 })
+
+it('clears the native mask before a failed appearance refresh', async () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  )
+  const { FloatingPet } = await import('./desktop')
+  const decode = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  try {
+    await act(async () => {
+      render(<FloatingPet />)
+    })
+    expect(native.invoke).toHaveBeenCalledWith('pet_mask', { mask: null })
+    expect(decode).toHaveBeenCalled()
+  } finally {
+    decode.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})

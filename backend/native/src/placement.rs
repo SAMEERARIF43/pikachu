@@ -37,6 +37,17 @@ impl Area {
     }
 }
 
+pub fn resolve(
+    areas: &[Area],
+    point: Option<Point>,
+    size: Size,
+    primary: impl FnOnce() -> Option<Area>,
+) -> Option<Area> {
+    point.and_then(|p| nearest(areas, p, size))
+        .or_else(primary)
+        .or_else(|| areas.first().copied())
+}
+
 // Select the work area requiring the least correction. This handles gaps,
 // removed monitors, and displays arranged to the left or above the primary.
 pub fn nearest(areas: &[Area], point: Point, size: Size) -> Option<Area> {
@@ -105,6 +116,13 @@ mod tests {
         size: (1280, 1000),
     };
     const PET: Size = (128, 128);
+
+    #[test]
+    fn only_requests_primary_when_saved_placement_cannot_resolve() {
+        assert_eq!(resolve(&[LEFT], Some((-500, 20)), PET, || panic!()), Some(LEFT));
+        assert_eq!(resolve(&[], None, PET, || Some(PRIMARY)), Some(PRIMARY));
+        assert_eq!(resolve(&[LEFT], None, PET, || None), Some(LEFT));
+    }
 
     #[test]
     fn restores_prior_csv_coordinates_and_rejects_malformed_values() {
