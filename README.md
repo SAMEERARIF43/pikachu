@@ -1,8 +1,17 @@
 # Pebble desktop pet assistant
 
-[docs/PRD.md](docs/PRD.md) is the product source of truth. The [implementation roadmap](docs/IMPLEMENTATION_PLAN.md#pebble-v2-local-always-on-desktop-companion) covers the v1 baseline and the six planned Pebble v2 phases. The bundled desktop sample runs offline.
+Pebble is a desktop companion. The bundled Northwind sample runs offline.
 
-[Team checklist for Days 8–30](TEAM_CHECKLIST.md) covers ownership, Stage A closeout and private beta release gates.
+## Planning documents
+
+Read these in descending order of authority. If two documents disagree, the higher one governs.
+
+1. [Product requirements](docs/PRD.md) define scope and non-negotiable safety rules.
+2. [Canonical v2 roadmap](docs/IMPLEMENTATION_PLAN.md#pebble-v2-local-always-on-desktop-companion) defines Phases 0–5, dependencies and acceptance checks.
+3. [Companion-first design](docs/REVISED_IMPLEMENTATION_PLAN.md) describes the UX and integration architecture.
+4. [Team build plan](docs/TEAM_BUILD_PLAN.md) assigns owners, orders integration milestones and tracks live status.
+
+The [Days 8–30 checklist](TEAM_CHECKLIST.md) records v1 pilot gates. For current work, see [Integration Milestone 3.5](docs/TEAM_BUILD_PLAN.md#integration-milestone-35).
 
 ## Local checks
 
@@ -11,7 +20,7 @@ Use Node.js 24 and npm 11. Run `npm ci`, then `npm run typecheck`, `npm run buil
 ## Desktop sample
 
 - Browser development uses `npm run dev` on loopback port 1420. On an Apple silicon Mac with Xcode command-line tools and an up-to-date stable Rust toolchain, run `npm run desktop` instead. A development server and the Tauri dev command cannot both own that port.
-- After installing and caching dependencies, a packaged app uses only bundled assets. For native verification run `cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --target aarch64-apple-darwin`. Verify tray, drag, multiple displays, shortcut conflicts, focus and VoiceOver on hardware. Transparent windows use the macOS private API feature, which affects Mac App Store distribution.
+- After installing and caching dependencies, a packaged app uses only bundled assets. For native verification run `cargo check --manifest-path backend/native/Cargo.toml --target aarch64-apple-darwin`. Verify tray, drag, multiple displays, shortcut conflicts, focus and VoiceOver on hardware. Transparent windows use the macOS private API feature, which affects Mac App Store distribution.
 - Try sample runs the fictional Northwind brief. Skip opens all four cases. The launcher matches preset keywords locally. Press Command+Shift+Space, Enter to submit, Shift+Enter for a newline and Escape to dismiss. Quitting stops local work. Closing the Tauri panel hides it and leaves the app running.
 - Appearance preferences use local storage. Drafts and sample results use session storage, with in-memory history for the current run. Reloading the UI starts a fresh history. Save privately never sends a message. Reconnect only simulates restored access.
 - The time of visual response is measured when React commits the first visible status. It is separate from physical display latency. Sample timers use a 130 ms receipt and 450 ms steps. At most two tasks execute concurrently. Input waits and pauses release their slot.

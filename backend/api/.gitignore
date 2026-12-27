@@ -1,0 +1,8 @@
+*.sqlite3*
+.pytest_cache/
+.ruff_cache/
+
+*.db
+*.db-*
+
+/test_env.py

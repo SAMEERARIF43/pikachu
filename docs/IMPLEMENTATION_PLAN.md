@@ -1,5 +1,7 @@
 # Desktop pet implementation plan
 
+**Document precedence** (highest first) — [PRD](PRD.md) for product requirements and non-negotiable safety → [v2 roadmap](IMPLEMENTATION_PLAN.md) for phases and dependencies → [companion design](REVISED_IMPLEMENTATION_PLAN.md) for UX and integration architecture → [team plan](TEAM_BUILD_PLAN.md) for ownership, milestone order and live status. Earlier documents govern conflicts.
+
 Reviewed 2026-12-24 against the [product requirements](PRD.md), especially sections 02, 03 and 17–25. The PRD defines scope. The day ranges below are planning estimates. Advance when the exit checks pass.
 
 **First milestone** — On a clean installation, a user can run the Northwind meeting sample offline, inspect the sources, see a private draft and close the app without signing in or sending anything.
@@ -11,8 +13,8 @@ V1 implemented the Northwind sample and the durable pilot core. This is the code
 | Layer | Completed v1 implementation |
 | --- | --- |
 | Contracts | [TypeBox and Ajv](../packages/contracts/package.json), generated Draft 7 schema, four [Northwind fixtures](../fixtures/northwind), version and sequence checks, and independently verified source references. |
-| Track A | [React and Vite](../apps/desktop/package.json) in a [Tauri 2 shell](../apps/desktop/src-tauri/Cargo.toml), offline sample, pet and tray controls, replayable HTTP/SSE client, Keychain and Windows Credential Manager via keyring, live consent and recovery UI, memory and history controls, private drafts, and redacted diagnostics. |
-| Track B | [FastAPI and SQLite WAL](../services/api/src/README.md), durable worker and replay, scoped accounts, read-only Google Calendar and Gmail via PKCE, verified briefs, private draft editing, and memory and job deletion. |
+| Track A | [React and Vite](../frontend/package.json) in a [Tauri 2 shell](../backend/native/Cargo.toml), offline sample, pet and tray controls, replayable HTTP/SSE client, Keychain and Windows Credential Manager via keyring, live consent and recovery UI, memory and history controls, private drafts, and redacted diagnostics. |
+| Track B | [FastAPI and SQLite WAL](../backend/api/src/README.md), durable worker and replay, scoped accounts, read-only Google Calendar and Gmail via PKCE, verified briefs, private draft editing, and memory and job deletion. |
 | Pilot hardening | [PRs #9–#13](https://github.com/SAMEERARIF43/pikachu/compare/3d6d376...af1fb47) cover desktop pilot hardening, native security, CI and the OAuth setup kit. [PR #14](https://github.com/SAMEERARIF43/pikachu/pull/14) added Google Workspace backend support, [PR #15](https://github.com/SAMEERARIF43/pikachu/pull/15) wired it into the desktop, and [PR #16](https://github.com/SAMEERARIF43/pikachu/pull/16) added backend budgets, verification and operator controls. |
 | Verification | Keep T08 untrusted-source handling, T09 deletion, T10 accessibility, T11 execution bounds and T12 claim verification as regression gates. Automated or offline evidence and open native, live and release gates are tracked separately. |
 
@@ -32,7 +34,7 @@ After a contract change, run `npm run schema` and review the generated schema di
 
 Confirm the first target OS and sample interaction with product before UI work. The PRD proposes macOS for beta. A single **Run sample** action is the suggested starting point.
 
-1. **Desktop engineer** — Add the Vite HTML and React entry points, desktop TypeScript config, Tauri executable, build configuration and minimal window permissions under `apps/desktop`. Document launch and build commands.
+1. **Desktop engineer** — Add the Vite HTML and React entry points, desktop TypeScript config, Tauri executable, build configuration and minimal window permissions under `frontend`. Document launch and build commands.
 2. **Desktop engineer** — Add a sample event source and a shared state reducer. Label local receipts as sample activity. Reject duplicates and stale revisions. Request replay on gaps. Keep expected assertions separate from the code under test.
 3. **Design and desktop** — Connect the pet, launcher and status panel to job state. Include Stop, hide, keyboard controls, reduced motion and plain icon mode. Open bundled evidence locally.
 4. **QA** — Exercise the following cases through the UI and test the reducer independently.
@@ -49,7 +51,7 @@ Confirm the first target OS and sample interaction with product before UI work. 
 
 ## 3. Prove durable execution · Days 8–14 · Implemented
 
-- **Backend** — Add authenticated synthetic job submission, status, revision, cancellation and replay endpoints in `services/api`. Persist unique request keys, revisions, ordered events and source references. Enforce account ownership on every read.
+- **Backend** — Add authenticated synthetic job submission, status, revision, cancellation and replay endpoints in `backend/api`. Persist unique request keys, revisions, ordered events and source references. Enforce account ownership on every read.
 - **Worker** — Add bounded retries, deadlines and cancellation checks. Verify generated claims against independently retrieved evidence before publishing results.
 - **Desktop** — Feed streamed events into the same reducer. Save the last accepted sequence and recover missing events on reconnect.
 
@@ -73,23 +75,25 @@ Run the PRD section 24 scenarios. Measure time to feedback, durable receipt, fir
 
 ## Pebble v2: Local Always-On Desktop Companion
 
-These six phases are planned in order, one feature PR per phase. Each PR records the acceptance evidence for its phase. Keep the v1 offline sample and private-draft workflow usable throughout. Windows is the first target for platform-specific v2 behavior. Hosted services and public distribution have a separate track below.
+This is the canonical feature roadmap. Deliver Phases 0–5 in order and record acceptance evidence in each PR. “Phase 3.5” is shorthand for [Integration Milestone 3.5](TEAM_BUILD_PLAN.md#integration-milestone-35), the readiness check between voice and live demonstration capture. Sprint numbers describe work schedules. They do not renumber v2 features.
+
+Keep the v1 offline sample and private-draft workflow usable throughout. Windows is the first target for platform-specific v2 behavior. Hosted services and public distribution have a separate track below.
 
 ### Phase 0 — Flagship Desktop UI Overhaul
 
-- **Scope and dependency** — `apps/desktop/` only. Build on the v1 React surfaces and existing SSE client and payloads.
+- **Scope and dependency** — `frontend/` only. Build on the v1 React surfaces and existing SSE client and payloads.
 - **Deliverables** — Build a split-pane workspace with a live animated SSE stepper and side-by-side **Verified Evidence** and **Private Draft**. Add light and dark themes and a `Ctrl/Cmd+K` command palette. Keep the private-draft badge visible. Derive step changes from confirmed SSE events and support reduced motion.
 - **Acceptance** — From the root, `npm run typecheck`, `npm run build` and `npm test` pass with the existing Vitest and contract suite. The diff contains only desktop changes and preserves the backend wire format. Use the `playwright-cli` skill to capture both themes and verify keyboard palette navigation, reconnect/replay, reduced motion and the evidence/draft layout at supported viewport widths.
 
 ### Phase 1 — Always-On-Screen Floating Pebble + Hide/Remove Toggle
 
-- **Scope and dependency** — `apps/desktop/`, including `apps/desktop/src-tauri/` and its `capabilities/`. Depends on the Phase 0 workspace. Windows native development requires stable Rust with `cargo` and Visual Studio C++ Build Tools.
+- **Scope and dependency** — `frontend/` and `backend/native/` and its `capabilities/`. Depends on the Phase 0 workspace. Windows native development requires stable Rust with `cargo` and Visual Studio C++ Build Tools.
 - **Deliverables** — Extend the existing Tauri v2 workspace and pet windows into the main workspace and a transparent, frameless, always-on-top Pebble. Use native cursor-region hit testing to toggle the window-wide `set_ignore_cursor_events` setting. Pass clicks through transparent regions and restore input over the pet. Persist drag position and restore within current monitor bounds. Add an instant **Hide/Remove** toggle, restore through the system tray, and provide `Ctrl+Shift+P`. Scope native permissions by window label and preserve strict CSP.
-- **Acceptance** — Run `cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml` on Windows. On hardware, move the cursor from transparent padding onto the pet and verify input is restored. Check clicks reach the app behind the padding, then test drag, relaunch and monitor changes. Hide/Remove clears the floating window immediately while the workspace and jobs remain usable. Tray and shortcut restore access, and a capabilities/CSP diff review confirms only required permissions were added.
+- **Acceptance** — Run `cargo check --manifest-path backend/native/Cargo.toml` on Windows. On hardware, move the cursor from transparent padding onto the pet and verify input is restored. Check clicks reach the app behind the padding, then test drag, relaunch and monitor changes. Hide/Remove clears the floating window immediately while the workspace and jobs remain usable. Tray and shortcut restore access, and a capabilities/CSP diff review confirms only required permissions were added.
 
 ### Phase 2 — Local Daily Activity Tracker & End-of-Day Coach
 
-- **Scope and dependency** — `services/api/` and `apps/desktop/`. Use the Phase 1 companion controls and the v1 worker and SQLite WAL ledger. Keep capture and coaching local.
+- **Scope and dependency** — `backend/native/`, `backend/api/` and `frontend/`. Use the Phase 1 companion controls and the v1 worker and SQLite WAL ledger. Keep capture and coaching local. The authenticated SQLite WAL ledger is the single source of activity and consent records.
 - **Capture** — Add an opt-in active-window and AFK watcher. Before recording any interval or deriving a label, check **Privacy Pause** and apply the mandatory privacy blocklist. Auto-pause for password managers, banking, incognito sessions, DRM-protected content and any context the watcher cannot classify. Never capture raw window titles, full URLs, paths, query strings, fragments, screenshots, keystrokes or document content.
 - **Sanitized context labels** — Keep labels off by default, with a separate opt-in from activity tracking. Only after the privacy checks pass may the watcher attach a base domain such as `github.com` or `youtube.com`, or an exact allowlisted workspace or project name, to a coarse activity interval. Use structured domain or workspace metadata. If a permitted context lacks a safe label, store the interval without one.
 - **Controls and coaching** — Provide one-click Privacy Pause and hard delete. Schedule a local end-of-day recap with workflow suggestions grounded in retained activity.
@@ -103,19 +107,19 @@ These six phases are planned in order, one feature PR per phase. Each PR records
 
 ### Phase 3 — Offline Hands-Free Voice (“Hey Pebble”)
 
-- **Scope and dependency** — `services/api/` and `apps/desktop/`. Depends on the floating indicator, Privacy Pause and v1 local queue. Package compatible model assets for offline use.
-- **Deliverables** — Run OpenWakeWord → Silero VAD → local STT (`whisper.cpp`, Parakeet or Moonshine, selected by offline accuracy and latency tests) → local job queue → optional Piper TTS. Show distinct listening and processing states in Pebble. Add immediate microphone mute that stops capture, clears pending audio and cancels unsubmitted recognition.
+- **Scope and dependency** — `backend/api/` and `frontend/`. Depends on the floating indicator, Privacy Pause and v1 local queue. Package compatible model assets for offline use.
+- **Deliverables** — Run OpenWakeWord → Silero VAD → local STT (`whisper.cpp`, Parakeet or Moonshine, selected by offline accuracy and latency tests) → local job queue → optional Piper TTS. Never persist or log raw audio. Show distinct listening and processing states in Pebble. Add immediate microphone mute that stops capture, clears pending audio and cancels unsubmitted recognition.
 - **Acceptance** — With network disabled and models already installed, verify wake, dictate, enqueue, and optional speech playback. Voice stays off until enabled. Test mute and Privacy Pause while listening and transcribing. Verify false wakes do not enqueue work and voice input still passes through the same per-action approval as typed input.
 
 ### Phase 4 — Learn by Demonstration (“Watch Once, Repeat”)
 
-- **Scope and dependency** — `packages/contracts/`, `services/api/` and `apps/desktop/`. Depends on Phase 2 privacy gating and the Phase 3 queue integration. Review Playbook schema changes jointly before consumers adopt them.
+- **Scope and dependency** — `packages/contracts/`, `backend/api/`, `backend/native/` and `frontend/`. Depends on Phase 2 privacy gating and the Phase 3 queue integration. Close Integration Milestone 3.5 before enabling real recording. Review Playbook schema changes jointly before consumers adopt them.
 - **Deliverables** — Add an explicit **Teach Pebble** recording session that captures semantic Windows UI Automation (UIA) controls using application identity, control type and stable identifiers. Exclude raw X/Y coordinates and protected data. Compile the recording into an editable SQLite Playbook/SOP with typed variable slots and a dry-run preview of targets and proposed actions.
 - **Acceptance** — Record, edit, restart and reopen a playbook, then resolve the same control after its window moves. Dry run shows resolved targets and inputs without performing actions. Missing or ambiguous targets pause for review. Recording observes Privacy Pause, the blocklist and protected entry fields. Any later execution observes the approval rules below.
 
 ### Phase 5 — General Local Task Agent (“Do Any Work Asked”)
 
-- **Scope and dependency** — `packages/contracts/`, `services/api/` and `apps/desktop/`. Depends on the verified queue, Playbooks, UIA and native stop controls. Review shared tool and approval schemas before implementation.
+- **Scope and dependency** — `packages/contracts/`, `backend/api/`, `backend/native/` and `frontend/`. Depends on the verified queue, Playbooks, UIA and native stop controls. Review shared tool and approval schemas before implementation.
 - **Deliverables** — Route supported work first to structured, CLI, file or MCP tools with explicit permissions, then to Windows UIA, then to an opt-in local vision fallback for eligible visible surfaces. Stream ordered live steps through floating Pebble and keep **Stop/Kill** visible throughout execution. When the pet is hidden, expose the same stop control in the workspace and tray. Route unsupported or ambiguous work to a user decision.
 - **Acceptance** — Use offline fixtures to prove route order and explicit failure when a surface is blocked. Test prompt-injection resistance on screen, email and web inputs. Verify approvals are bound to the exact proposed action, cancellation fences queued and late steps, and replay cannot duplicate an action. Exercise the job stop and the operator kill switch independently. Record T08–T12 regression results.
 
@@ -128,4 +132,4 @@ These six phases are planned in order, one feature PR per phase. Each PR records
 
 ### Future Public Release track
 
-Track live Google OAuth end-to-end verification, macOS hardware QA, hosted backend readiness, and Google OAuth verification/CASA review separately from the six local v2 feature PRs. Record live consent, revocation and read-only scope evidence in the [integration runbook](LIVE_INTEGRATION_RUNBOOK.md). Record native accessibility, signing and packaging evidence using the [macOS QA guide](../apps/desktop/MACOS_QA.md). A public release decision requires evidence for these gates before distribution or broader connector access.
+Track live Google OAuth end-to-end verification, macOS hardware QA, hosted backend readiness, and Google OAuth verification/CASA review separately from the six local v2 feature PRs. Record live consent, revocation and read-only scope evidence in the [integration runbook](LIVE_INTEGRATION_RUNBOOK.md). Record native accessibility, signing and packaging evidence using the [macOS QA guide](../frontend/MACOS_QA.md). A public release decision requires evidence for these gates before distribution or broader connector access.
