@@ -3,6 +3,7 @@ use companion::Companion;
 use std::sync::atomic::Ordering;
 mod placement;
 mod security;
+mod watcher;
 #[cfg(target_os = "linux")]
 use gtk::{gdk, prelude::*};
 use placement::{Area, Point};
@@ -51,8 +52,12 @@ fn pet_ready(app: AppHandle) {
 }
 
 #[tauri::command]
-fn pet_mask(state: tauri::State<'_, Companion>, mask: Vec<u8>) -> Result<(), String> {
-    companion::update_mask(&state, mask)
+fn pet_mask(
+    state: tauri::State<'_, Companion>,
+    mask: Option<Vec<u8>>,
+    epoch: Option<u32>,
+) -> Result<u32, String> {
+    companion::update_mask(&state, mask, epoch)
 }
 
 fn visibility(app: &AppHandle, show: bool) {
@@ -169,16 +174,9 @@ fn position_pet(
     }
     let err = |e: tauri::Error| e.to_string();
     let areas = work_areas(pet).map_err(err)?;
-    let fallback = pet
-        .primary_monitor()
-        .map_err(err)?
-        .as_ref()
-        .map(work_area)
-        .or_else(|| areas.first().copied());
-    let Some(area) = point
-        .and_then(|p| placement::nearest(&areas, p, size))
-        .or(fallback)
-    else {
+    let Some(area) = placement::resolve(&areas, point, size, || {
+        pet.primary_monitor().ok().flatten().as_ref().map(work_area)
+    }) else {
         return Ok(());
     };
     let margin = (24.0 * pet.scale_factor().map_err(err)?).round() as i32;
@@ -305,6 +303,7 @@ pub fn run() {
     }
     tauri::Builder::default()
         .manage(Companion::default())
+        .manage(Mutex::new(watcher::Watcher::default()))
         .invoke_handler(tauri::generate_handler![
             launch,
             dismiss,
@@ -312,6 +311,8 @@ pub fn run() {
             nudge,
             pet_ready,
             pet_mask,
+            watcher::watch_control,
+            watcher::watch_sample,
             hide_pet,
             security::credential,
             security::open_google_consent

@@ -30,6 +30,7 @@ import {
 import { Palette, type Action } from './Palette'
 import { Diagnostics } from './Diagnostics'
 import { Consent } from './Consent'
+import { ActivityPanel } from './ActivityPanel'
 import { MemoryPanel } from './Memory'
 import { HistoryActions } from './History'
 import { ApiRunner } from './apiRunner'
@@ -44,7 +45,7 @@ import { titles, samples, steps, type Sample } from './samples'
 
 const tabs = ['Active', 'Needs attention', 'History'] as const
 type Tab = (typeof tabs)[number]
-type Page = 'welcome' | 'launcher' | 'activity' | 'detail' | 'settings'
+type Page = 'tracking' | 'welcome' | 'launcher' | 'activity' | 'detail' | 'settings'
 const icons = {
   standard: CalendarDays,
   'ambiguous-meeting': CircleHelp,
@@ -177,6 +178,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
   const [remote, connect] = useState(() => (config.enabled ? new ApiRunner(config) : null))
   const runner = remote ?? local
   useEffect(() => remote?.start(), [remote])
+  const [compactTracking, expandTracking] = useState(false)
   const [collapsed, collapse] = useState(false)
   const [palette, openPalette] = useState(false)
   const [prefs, set] = useState(readPrefs)
@@ -478,6 +480,9 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                     </button>
                   )
                 })}
+                <button onClick={() => go('tracking')} aria-current={page === 'tracking' ? 'page' : undefined}>
+                  <ShieldCheck />Daily activity
+                </button>
                 <button aria-label="Open memory" onClick={memory}>
                   <Brain />
                   Memory
@@ -573,6 +578,14 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
               live={!!remote?.live}
             />
           )}
+          {page === 'launcher' && (
+            <button aria-expanded={compactTracking} onClick={() => expandTracking(!compactTracking)}>
+              Tracking controls
+            </button>
+          )}
+          <ActivityPanel key={config.scope} connection={remote ? config : null}
+            visible={page === 'tracking' || (page === 'launcher' && compactTracking)}
+            compact={page === 'launcher'} />
           {page === 'settings' && (
             <>
               <div className="row">
