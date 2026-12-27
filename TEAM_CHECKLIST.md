@@ -4,6 +4,26 @@ Use this checklist to close Stage A and decide whether to invite the Stage B pri
 
 Check a task when its owner can link to the implementation or a redacted test result. For each joint gate, record the build, environment, observed outcome and both owners’ sign-off in the sprint PR. Keep any failed or untested item open.
 
+## Developer A · Pebble v2 progress
+
+This snapshot uses `main` at `595c9ec`. The [team plan](docs/TEAM_BUILD_PLAN.md#integration-milestone-35) sets the integration order. The Days 8–30 sections below retain the v1 pilot checks. A checked item here covers only the named merge or observed result.
+
+### Completed work
+
+- [x] **Phase 0** — Merged the split workspace, confirmed-event stepper, themes and command palette in [#17](https://github.com/SAMEERARIF43/pikachu/pull/17). The offline sample and evidence flow have been tested.
+- [x] **README** — Removed the template boilerplate in [#18](https://github.com/SAMEERARIF43/pikachu/pull/18).
+- [x] **Phase 1 implementation** — Merged the floating companion and Hide/Remove controls in [#20](https://github.com/SAMEERARIF43/pikachu/pull/20). [#28](https://github.com/SAMEERARIF43/pikachu/pull/28) combined the shell and placement code under `backend/native/`.
+- [x] **Roadmap and launch paths** — [#29](https://github.com/SAMEERARIF43/pikachu/pull/29) restored Phases 3–5 and absolute privacy prohibitions, assigned native ownership to A and fixed both Tauri npm hooks in [tauri.conf.json](backend/native/tauri.conf.json) to use `--prefix ../frontend`.
+- [x] **Windows build and launch** — Developer A reports that local MSVC `cargo check` passed, `cargo test` passed 9/9 in `backend/native/`, and `pebble-desktop.exe` built and launched. This evidence covers startup only and does not verify the watcher in PR #30.
+
+### Integration Milestone 3.5 · Developer A remaining work
+
+- [ ] **Phase 1 hardware checks** — Test transparent click-through and input recovery over the pet, drag and restore across relaunch and display changes, focus, instant Hide/Remove with jobs running, tray restore, `Ctrl+Shift+P` and shortcut conflicts. Check keyboard and plain-icon access. Record the device, OS, build and results.
+- [ ] **Phase 2 integration** — The activity API merged in [#22](https://github.com/SAMEERARIF43/pikachu/pull/22). The Windows watcher and workspace/compact controls are implemented in open [#30](https://github.com/SAMEERARIF43/pikachu/pull/30). Verify native permissions with B, then test the authenticated flow on Windows from permitted active/AFK minutes to 12h/24h summaries and the daily recap. Check separate label consent, blocked and unknown contexts, immediate Privacy Pause during outages, deletion and restart without stale records.
+- [ ] **Phase 3 integration** — The offline voice pipeline merged in [#23](https://github.com/SAMEERARIF43/pikachu/pull/23). Wire listening and processing indicators and instant mic mute. Once B provisions local models, test offline queue admission, false wakes and cancellation during mute or Privacy Pause with no retained audio.
+
+**Open dependencies owned by Developer B** — Consolidate the authenticated SQLite WAL ledger, migrate or retire the legacy activity database, type the summary contract, lock the initial SSE receipt and replay cursor semantics with A, and rebase [#25](https://github.com/SAMEERARIF43/pikachu/pull/25) for Phase 4. Both owners review shared contracts and native capabilities. Keep live demonstration recording off until the joint Milestone 3.5 checks pass.
+
 ## Desktop follow-up · Developer B request
 
 The Developer B desktop follow-up is tracked separately from the original track
@@ -15,10 +35,9 @@ No joint gate below is signed off by the desktop-only changes.
 
 | Owner | Files | Responsibilities | Branch pattern |
 |---|---|---|---|
-| Track A — Person 1 | `frontend/`, `fixtures/` | Desktop, UX, client security, accessibility, benchmarks and moderated sessions | `feat/track-a-...` |
+| Track A — Developer A | `frontend/`, `backend/native/`, `fixtures/` | Tauri shell, Windows activity/AFK watcher, future UIA recorder, UX, client security, accessibility, benchmarks and moderated sessions | `feat/track-a-...` |
 | Track B — Person 2 | `backend/api/` | API, workers, AI, Google integrations, privacy, limits and recovery | `feat/track-b-...` |
 | Both | `packages/contracts/`, `docs/PRD.md` | Shared schemas, behavior, acceptance criteria and compatibility | Separate shared PR |
-| **Needs owner** | `backend/native/` | Tauri/Rust native window, OS activity APIs, idle detection and local SQLite persistence (revised plan §4, §7, §8) | `feat/native-...` once assigned |
 
 - [ ] **Both** agree on the integration base before starting work. Include the [Sprint 2 shell](history/2026-12-24_stage-a-desktop-shell.md) and follow [AGENTS.md](AGENTS.md). Use feature branches and PRs. Never push directly to `main` or force-push.
 - [ ] **Both** approve shared changes in the PR before either track builds against them. Record both owners’ assent, including the author’s explicit sign-off and the other owner’s approving review. Merge the agreed contract first.
