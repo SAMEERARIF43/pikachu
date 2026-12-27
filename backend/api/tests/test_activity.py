@@ -1,5 +1,6 @@
 import socket
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -249,26 +250,37 @@ async def test_rolling_summary_windows_and_workspace_isolation(tracker, clock):
     clock[0] += 12 * 3600
     assert (await record(tracker, clock, gen, afk=True)).json()["recorded"]
     recent = (await tracker.get(short)).json()
+    assert recent["category_usage"] == []
     assert recent["total_active_seconds"] == 0 and recent["total_idle_seconds"] == 60
     day = (await tracker.get(long)).json()
     assert day["total_active_seconds"] == day["total_idle_seconds"] == 60
+    assert day["category_usage"] == [{"category": "browser", "seconds": 60}]
+    assert "app_usage" not in day
     assert day["focus_time_seconds"] is None and day["meeting_count"] is None
     other = (await tracker.get(long, headers={"Authorization": "Bearer other"})).json()
+    assert other["category_usage"] == []
     assert other["total_active_seconds"] == other["total_idle_seconds"] == 0
 
 
-def test_legacy_local_store_requires_opt_in_and_excludes_raw_fields(tmp_path):
-    from src.db import ActivityDB
+def test_no_unscoped_activity_writer():
+    from src import db
 
-    path = str(tmp_path / "activity.db")
-    store = ActivityDB(path)
-    with pytest.raises(PermissionError):
-        store.add_event("editor", "work", 60)
-    store.update_consent_settings(True, True, True, ["private"], 14)
-    reopened = ActivityDB(path)
-    with pytest.raises(PermissionError):
-        reopened.add_event("Private", "work", 60)
-    reopened.add_event("editor", "work", 60, False, "title", "/path", "extra")
-    rows = reopened.get_events_in_window("2000", "2100")
-    assert len(rows) == 1
-    assert all(rows[0][k] is None for k in ("window_title", "app_path", "metadata"))
+    assert not hasattr(db, "ActivityDB")
+    assert not (Path(db.__file__).parents[1] / "init_db.py").exists()
+    assert "activity_events" not in db.Base.metadata.tables
+
+
+@pytest.mark.parametrize("hours", [12, 24])
+async def test_summary_groups_categories_without_labels(tracker, clock, hours):
+    generation = await set_state(tracker, enabled=True, labels=True)
+    for context in ("editor", "browser", "editor"):
+        result = await record(
+            tracker, clock, generation, context=context, project="Pebble", domain="github.com"
+        )
+        assert result.json()["recorded"]
+    response = await tracker.get(f"/api/activity/{hours}h-summary")
+    assert response.json()["category_usage"] == [
+        {"category": "browser", "seconds": 60},
+        {"category": "editor", "seconds": 120},
+    ]
+    assert "github.com" not in response.text and "Pebble" not in response.text

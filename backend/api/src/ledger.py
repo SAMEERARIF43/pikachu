@@ -179,6 +179,8 @@ def submit(session: Session, owner: Owner, body: Submit, limit: int):
         session.add(LiveJob(job_id=job.id, account=calendar.account))
     step = "live_calendar" if calendar else "search"
     session.add(Dispatch(job_id=job.id, revision=job.version, step=step, due=time.time()))
+    # The receipt includes queued at sequence 1 in this transaction. A client
+    # that has applied no events still starts replay with Last-Event-ID 0.
     emit(session, job, "queued", "request", "job.queued")
     return job.receipt()
 

@@ -12,7 +12,7 @@ from .audit import audit
 from .db import Interval, Recap, Tracking, uid
 from .limits import blocked, require_enabled
 from .protocol import Problem
-from .summary_service import rolling_summary
+from .summary_service import ActivitySummary, rolling_summary
 
 
 def now_seconds():
@@ -131,12 +131,12 @@ def activity_routes(app, db):
     router = APIRouter(dependencies=[Depends(require_loopback)])
 
     @router.get("/api/activity/12h-summary")
-    def summary_12h(request: Request):
+    def summary_12h(request: Request) -> ActivitySummary:
         with db.read() as session:
             return rolling_summary(session, scope(request), now_seconds(), 12)
 
     @router.get("/api/activity/24h-summary")
-    def summary_24h(request: Request):
+    def summary_24h(request: Request) -> ActivitySummary:
         with db.read() as session:
             return rolling_summary(session, scope(request), now_seconds(), 24)
 

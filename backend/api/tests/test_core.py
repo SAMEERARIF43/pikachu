@@ -65,6 +65,26 @@ def problem(response, status):
     assert set(response.json()) == {"message", "recovery", "request_id"}
 
 
+def test_new_receipt_commits_first_event_before_replay(api):
+    client, db, _ = api
+    response = client.post("/v1/jobs", json={"request_key": "cursor"})
+    assert response.status_code == 202
+    receipt = response.json()
+    assert receipt["last_sequence"] == 1
+    with db.read() as session:
+        queued = session.get(Event, (receipt["job_id"], 1)).payload
+    assert queued["type"] == "queued" and queued["sequence"] == 1
+
+    run(db)
+    url = f"/v1/jobs/{receipt['job_id']}/events"
+    replay = client.get(url, headers={"Last-Event-ID": "0"}).raise_for_status()
+    first, rest = replay.text.split("\n\n", 1)
+    assert first.startswith("id: 1\ndata: ")
+    assert json.loads(first.split("data: ", 1)[1]) == queued
+    resumed = client.get(url, headers={"Last-Event-ID": "1"}).raise_for_status()
+    assert resumed.text == rest and rest.startswith("id: 2\n")
+
+
 def test_shared_definitions():
     assert len(STATES) == 12
     for state in STATES:
