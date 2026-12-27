@@ -2,6 +2,30 @@
 
 Run from `backend/api` in a full checkout with Python 3.12+ and uv. The API and worker read the shared schema and fixtures directly. Run only on loopback with fictional inputs. No desktop wiring, provider calls, email delivery or cloud services are involved.
 
+## Move a pre-restructure SQLite ledger
+
+1. Stop the desktop watcher, API, worker and any SQLite viewers before first
+   startup in the new layout. Keep the original `services/api/pebble.sqlite3`
+   together with its `-wal` and `-shm` files. Never copy or discard them separately.
+   Use a trusted local filesystem with hard links and private directory permissions.
+2. From `backend/api`, run `uv run --locked python -m src.migrate_ledger`.
+   For another checkout, append `--source /path/to/services/api/pebble.sqlite3`.
+   This offline command targets `backend/api/pebble.sqlite3` regardless of
+   `PEBBLE_DATABASE_URL`. It refuses existing output files or sidecars and
+   does not import unscoped `activity.db` records.
+3. The helper locks the source, checks schema, integrity and foreign keys,
+   then checkpoints the WAL through SQLite. It creates an independent backup named
+   `pebble.sqlite3.pre-migration.bak` and verifies every table's row count and
+   integrity in each copy before publishing it. On failure, keep the source
+   offline and resolve locks or storage issues. If only the verified backup
+   was published, move it to a private, unused recovery path before retrying
+   from the original. Never overwrite an existing ledger to retry.
+4. After success, point both processes at the canonical file (unset any old
+   override). Check authenticated history and activity in the intended workspace
+   before retiring the old path. The command leaves the original intact.
+   Protect both retained copies as private data and apply the same deletion
+   and retention requirements. Never restore a stale copy over newer writes.
+
 ## Start locally
 
 In terminal one, install the locked dependencies, create a temporary bearer session and start the API in the background. Keep this shell for the example requests.
@@ -49,6 +73,13 @@ Use a new request key to create another job. Stop the worker with Ctrl+C and run
 ## Local HTTP contract
 
 The shared JSON Schema defines the receipt, events and artifact payloads. The following request bodies, wrappers and control conventions are local to this implementation pending shared review.
+
+A new job commits the queued event and dispatch in the submission transaction.
+The 202 receipt reports the server's committed cursor, `last_sequence: 1`.
+A fresh client's applied cursor is `0`. Request `Last-Event-ID: 0` to receive
+`id: 1` (queued), then resume from the last event actually applied. Sending
+`Last-Event-ID: 1` skips that first event. A duplicate submission returns the
+current receipt, which may have advanced.
 
 | Endpoint | Behavior |
 | --- | --- |
@@ -247,9 +278,13 @@ settings, intervals and recaps. No provider credentials or model calls are neede
 
 - `GET /api/activity/12h-summary` and `GET /api/activity/24h-summary` aggregate
   completed minutes for the authenticated user and workspace. The endpoints
-  report idle time and active time by context. Meeting count and focus time
+  return `category_usage` as a JSON array, for example
+  `[{"category":"browser","seconds":120}]`, replacing the encoded `app_usage`
+  string. Categories are browser, editor and terminal. No app names, domains
+  or project labels are exposed. Idle minutes contribute only to idle totals.
+  Empty windows return `[]`. Meeting count and focus time
   are null because the interval collector does not measure those signals.
-  An empty window contributes zero recorded seconds. Startup never seeds data.
+  Startup never seeds data.
 - `GET /api/activity/consent` returns the same settings as `GET /v1/activity`.
   Use `src.main:app` or the factory above with the same session configuration.
   The API never imports unscoped observations from the old local activity.db.

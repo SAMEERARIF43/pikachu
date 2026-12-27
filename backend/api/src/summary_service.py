@@ -1,14 +1,33 @@
 """Rolling summaries of consented minute intervals in the local account ledger."""
 
-import json
 from datetime import UTC, datetime
+from typing import Literal
 
+from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from .db import Interval
 
 
-def rolling_summary(session, owner, now, hours):
+class CategoryUsage(BaseModel):
+    category: Literal["browser", "editor", "terminal"]
+    seconds: int
+
+
+class ActivitySummary(BaseModel):
+    window_start_utc: str
+    window_end_utc: str
+    window_hours: Literal[12, 24]
+    total_active_seconds: int
+    total_idle_seconds: int
+    category_usage: list[CategoryUsage]
+    meeting_count: None = None
+    focus_time_seconds: None = None
+    idle_time_seconds: int
+    created_at: str
+
+
+def rolling_summary(session, owner, now, hours) -> ActivitySummary:
     # Each interval represents a complete minute. Exclude the current partial minute.
     end = now // 60 * 60
     start = end - hours * 3600
@@ -21,16 +40,15 @@ def rolling_summary(session, owner, now, hours):
     )
     seconds = {kind: count * 60 for kind, count in session.execute(query)}
     idle = seconds.pop("afk", 0)
-    return {
-        "window_start_utc": datetime.fromtimestamp(start, UTC).isoformat(),
-        "window_end_utc": datetime.fromtimestamp(end, UTC).isoformat(),
-        "window_hours": hours,
-        "total_active_seconds": sum(seconds.values()),
-        "total_idle_seconds": idle,
-        "app_usage": json.dumps([{"app": k, "seconds": v} for k, v in seconds.items()]),
-        # These signals are not measured by the local interval collector.
-        "meeting_count": None,
-        "focus_time_seconds": None,
-        "idle_time_seconds": idle,
-        "created_at": datetime.fromtimestamp(now, UTC).isoformat(),
-    }
+    return ActivitySummary(
+        window_start_utc=datetime.fromtimestamp(start, UTC).isoformat(),
+        window_end_utc=datetime.fromtimestamp(end, UTC).isoformat(),
+        window_hours=hours,
+        total_active_seconds=sum(seconds.values()),
+        total_idle_seconds=idle,
+        category_usage=[
+            CategoryUsage(category=kind, seconds=duration) for kind, duration in seconds.items()
+        ],
+        idle_time_seconds=idle,
+        created_at=datetime.fromtimestamp(now, UTC).isoformat(),
+    )
