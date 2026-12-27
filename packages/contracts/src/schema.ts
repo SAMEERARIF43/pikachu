@@ -86,7 +86,56 @@ const Scenario = record({
   }),
 });
 
+// Stable UIA metadata only. Entry values are represented by typed placeholders.
+const identifier = T.String({
+  pattern: "^(?!.*(?:[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Cc][Oo][Dd][Ee]|[Ss][Ee][Cc][Rr][Ee][Tt]))[A-Za-z0-9_][A-Za-z0-9_. -]{0,79}(?![\\s\\S])",
+});
+const UIATarget = record({
+  app_id: identifier, control_type: choices("Button", "Edit", "MenuItem", "CheckBox", "ComboBox", "ListItem", "TabItem"),
+  automation_id: identifier, name_path: T.Array(identifier, { minItems: 1, maxItems: 12 }),
+  is_password: T.Literal(false), protected: T.Literal(false),
+});
+const VariableSlot = record({
+  name: T.String({ pattern: "^[a-zA-Z][a-zA-Z0-9_]{0,39}(?![\\s\\S])" }),
+  type: choices("string", "integer", "boolean"),
+});
+const target = ref("UIATarget", UIATarget);
+const controls = <const C extends Static<typeof UIATarget>["control_type"][]>(...types: C) =>
+  T.Intersect([target, T.Object({ control_type: choices(...types) })]);
+const UIAStep = T.Union([
+  record({ target, action: T.Literal("focus") }),
+  record({ target: controls("Button", "MenuItem"), action: T.Literal("invoke") }),
+  record({ target: controls("CheckBox"), action: T.Literal("toggle") }),
+  record({ target: controls("ListItem", "TabItem", "ComboBox"), action: T.Literal("select") }),
+  record({
+    target: controls("Edit", "ComboBox"), action: T.Literal("set_value"),
+    slot: ref("VariableSlot", VariableSlot),
+  }),
+]);
+const identity = { playbook_id: id, version: positive };
+const bounds = { minItems: 1, maxItems: 100 };
+const Playbook = record({
+  ...identity, name: T.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9_. -]{0,79}(?![\\s\\S])" }),
+  steps: T.Array(ref("UIAStep", UIAStep), bounds),
+});
+// A generic UIA control can trigger an external effect even when its name looks safe.
+const proposal = { step: ref("UIAStep", UIAStep), requires_approval: T.Literal(true) };
+const resolved = record({ ...proposal, resolution: T.Literal("resolved") });
+const unresolved = record({ ...proposal, resolution: choices("missing", "ambiguous") });
+const DryRunPreview = T.Union([
+  record({ ...identity, state: T.Literal("ready"), steps: T.Array(resolved, bounds) }),
+  record({ ...identity, state: T.Literal("needs_review"),
+    steps: T.Array(T.Union([resolved, unresolved]), { ...bounds, contains: unresolved }) }),
+]);
+
+export type UIATarget = Static<typeof UIATarget>;
+export type VariableSlot = Static<typeof VariableSlot>;
+export type UIAStep = Static<typeof UIAStep>;
+export type Playbook = Static<typeof Playbook>;
+export type DryRunPreview = Static<typeof DryRunPreview>;
+
 export const definitions = {
+  UIATarget, VariableSlot, UIAStep, Playbook, DryRunPreview,
   JobState, Job, JobEvent, TimingEvent, Evidence, Meeting, PrivateDraft, MeetingBrief, Scenario,
 };
 export type JobState = Static<typeof JobState>;

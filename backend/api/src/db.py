@@ -250,6 +250,14 @@ class Recap(ActivityScope, Base):
     suggestion: Mapped[str]
 
 
+class Playbook(Base):
+    __tablename__ = "playbooks"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    user_id: Mapped[str] = mapped_column(index=True)
+    workspace_id: Mapped[str]
+    document: Mapped[dict] = mapped_column(JSON)
+
+
 # Legacy local activity files are separate from authenticated account data.
 class ActivityDB:
     def __init__(self, db_path: str = "activity.db"):

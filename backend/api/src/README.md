@@ -405,3 +405,78 @@ events contain codes and opaque owner identifiers only.
 
 Run `uv run --locked pytest -q tests/test_voice.py` to exercise the pipeline
 with synthetic PCM, local adapter doubles and outbound socket guards.
+
+## Phase 4 · Teach Pebble and preview
+
+Run one loopback API process against the existing SQLite WAL ledger. Startup
+creates the playbooks table. No background watcher starts. Recording buffers
+are in process memory, scoped to the authenticated session and limited to 100
+steps. Cancel or restart discards unfinished recordings. Compiled playbooks
+belong to the authenticated user and workspace.
+
+### Record a playbook
+
+1. Read `GET /v1/playbooks/recordings` for idle or recording status. On explicit
+   Teach Pebble consent, call `POST /v1/playbooks/recordings` and keep its
+   `recording_id`. A second start during a recording returns 409.
+2. For each action in order, send one
+   `POST /v1/playbooks/recordings/{recording_id}/steps` with a fresh privacy
+   assessment and a semantic step. Wait for the count before continuing.
+   Do not retry an uncertain append blindly. Check the count first.
+3. Compile with `POST /v1/playbooks/recordings/{recording_id}/stop` and
+   `{"name":"Search documents"}`, or discard with
+   `DELETE /v1/playbooks/recordings/{recording_id}`.
+
+Example input step
+
+```json
+{
+  "privacy": {
+    "context": "editor", "private": false, "banking": false,
+    "password_manager": false, "drm": false
+  },
+  "step": {
+    "target": {
+      "app_id": "Example.Editor", "control_type": "Edit",
+      "automation_id": "queryBox", "name_path": ["Toolbar", "Search"],
+      "is_password": false, "protected": false
+    },
+    "action": "set_value", "slot": {"name": "query", "type": "string"}
+  }
+}
+```
+
+The trusted native collector must omit sensitive or unclassifiable contexts
+before reading controls. Use only stable, reviewed UIA labels. Never copy a
+document title, entered text, credential, screenshot, coordinate or other
+dynamic content into metadata. The API enforces the Phase 2 signals and schema
+but cannot independently authenticate OS metadata. Privacy Pause blocks capture,
+compilation and preview. Changing activity settings invalidates the recording.
+The operator kill switch blocks teaching, edits and previews. Inspection,
+cancellation and hard deletion remain available.
+
+### Edit and inspect
+
+- `GET /v1/playbooks` lists saved records. `GET /v1/playbooks/{id}` opens one.
+- `PATCH /v1/playbooks/{id}` accepts `expected_version`, `name` and the full
+  ordered `steps` array. Versions start at 1. Each successful edit increments
+  the version. A stale version returns 409. `DELETE /v1/playbooks/{id}` hard
+  deletes the record.
+- Each `set_value` declares a string, integer or boolean slot inline. Repeated
+  names must use one type. Store placeholders only. Other intents are
+  `focus`, `invoke`, `toggle` and `select`.
+- `POST /v1/playbooks/{id}/dry-run` accepts `{"expected_version":1}`. It shows
+  the target, proposed action, typed placeholder where applicable and resolution
+  for every step. A missing, protected or ambiguous target yields
+  `needs_review`. All proposed UIA actions require fresh human approval because
+  their effects cannot be established from labels alone. Even a `ready` preview
+  grants no approval. There is no execution route.
+
+Pass a trusted read-only `uia_snapshot(owner)` callable to `create_app`. Supply
+a complete iterable of semantic UIATarget dictionaries for the authorized
+local context, with the same privacy checks as recording. Abort the whole
+snapshot on unknown context or incomplete enumeration. Never invoke a control.
+The resolver matches exact app identity, control type, automation ID and name
+path, including duplicate candidates before checking protection. No adapter,
+an adapter error or more than 4,096 candidates yields an unresolved preview.
+Snapshots and privacy signals are never saved with the playbook.

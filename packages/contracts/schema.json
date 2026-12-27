@@ -2,6 +2,443 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "urn:pikachu:contracts:v1",
   "definitions": {
+    "UIATarget": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "app_id",
+        "control_type",
+        "automation_id",
+        "name_path",
+        "is_password",
+        "protected"
+      ],
+      "properties": {
+        "app_id": {
+          "pattern": "^(?!.*(?:[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Cc][Oo][Dd][Ee]|[Ss][Ee][Cc][Rr][Ee][Tt]))[A-Za-z0-9_][A-Za-z0-9_. -]{0,79}(?![\\s\\S])",
+          "type": "string"
+        },
+        "control_type": {
+          "type": "string",
+          "enum": [
+            "Button",
+            "Edit",
+            "MenuItem",
+            "CheckBox",
+            "ComboBox",
+            "ListItem",
+            "TabItem"
+          ]
+        },
+        "automation_id": {
+          "pattern": "^(?!.*(?:[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Cc][Oo][Dd][Ee]|[Ss][Ee][Cc][Rr][Ee][Tt]))[A-Za-z0-9_][A-Za-z0-9_. -]{0,79}(?![\\s\\S])",
+          "type": "string"
+        },
+        "name_path": {
+          "minItems": 1,
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+            "pattern": "^(?!.*(?:[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Cc][Oo][Dd][Ee]|[Ss][Ee][Cc][Rr][Ee][Tt]))[A-Za-z0-9_][A-Za-z0-9_. -]{0,79}(?![\\s\\S])",
+            "type": "string"
+          }
+        },
+        "is_password": {
+          "const": false,
+          "type": "boolean"
+        },
+        "protected": {
+          "const": false,
+          "type": "boolean"
+        }
+      }
+    },
+    "VariableSlot": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "type"
+      ],
+      "properties": {
+        "name": {
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,39}(?![\\s\\S])",
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "string",
+            "integer",
+            "boolean"
+          ]
+        }
+      }
+    },
+    "UIAStep": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "target",
+            "action"
+          ],
+          "properties": {
+            "target": {
+              "$ref": "#/definitions/UIATarget"
+            },
+            "action": {
+              "const": "focus",
+              "type": "string"
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "target",
+            "action"
+          ],
+          "properties": {
+            "target": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/UIATarget"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "control_type"
+                  ],
+                  "properties": {
+                    "control_type": {
+                      "type": "string",
+                      "enum": [
+                        "Button",
+                        "MenuItem"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "action": {
+              "const": "invoke",
+              "type": "string"
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "target",
+            "action"
+          ],
+          "properties": {
+            "target": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/UIATarget"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "control_type"
+                  ],
+                  "properties": {
+                    "control_type": {
+                      "type": "string",
+                      "enum": [
+                        "CheckBox"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "action": {
+              "const": "toggle",
+              "type": "string"
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "target",
+            "action"
+          ],
+          "properties": {
+            "target": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/UIATarget"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "control_type"
+                  ],
+                  "properties": {
+                    "control_type": {
+                      "type": "string",
+                      "enum": [
+                        "ListItem",
+                        "TabItem",
+                        "ComboBox"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "action": {
+              "const": "select",
+              "type": "string"
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "target",
+            "action",
+            "slot"
+          ],
+          "properties": {
+            "target": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/UIATarget"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "control_type"
+                  ],
+                  "properties": {
+                    "control_type": {
+                      "type": "string",
+                      "enum": [
+                        "Edit",
+                        "ComboBox"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "action": {
+              "const": "set_value",
+              "type": "string"
+            },
+            "slot": {
+              "$ref": "#/definitions/VariableSlot"
+            }
+          }
+        }
+      ]
+    },
+    "Playbook": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "playbook_id",
+        "version",
+        "name",
+        "steps"
+      ],
+      "properties": {
+        "playbook_id": {
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "type": "string"
+        },
+        "version": {
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "name": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_. -]{0,79}(?![\\s\\S])",
+          "type": "string"
+        },
+        "steps": {
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/UIAStep"
+          }
+        }
+      }
+    },
+    "DryRunPreview": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "playbook_id",
+            "version",
+            "state",
+            "steps"
+          ],
+          "properties": {
+            "playbook_id": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "version": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "state": {
+              "const": "ready",
+              "type": "string"
+            },
+            "steps": {
+              "minItems": 1,
+              "maxItems": 100,
+              "type": "array",
+              "items": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "step",
+                  "requires_approval",
+                  "resolution"
+                ],
+                "properties": {
+                  "step": {
+                    "$ref": "#/definitions/UIAStep"
+                  },
+                  "requires_approval": {
+                    "const": true,
+                    "type": "boolean"
+                  },
+                  "resolution": {
+                    "const": "resolved",
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "playbook_id",
+            "version",
+            "state",
+            "steps"
+          ],
+          "properties": {
+            "playbook_id": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "version": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "state": {
+              "const": "needs_review",
+              "type": "string"
+            },
+            "steps": {
+              "minItems": 1,
+              "maxItems": 100,
+              "contains": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "step",
+                  "requires_approval",
+                  "resolution"
+                ],
+                "properties": {
+                  "step": {
+                    "$ref": "#/definitions/UIAStep"
+                  },
+                  "requires_approval": {
+                    "const": true,
+                    "type": "boolean"
+                  },
+                  "resolution": {
+                    "type": "string",
+                    "enum": [
+                      "missing",
+                      "ambiguous"
+                    ]
+                  }
+                }
+              },
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "step",
+                      "requires_approval",
+                      "resolution"
+                    ],
+                    "properties": {
+                      "step": {
+                        "$ref": "#/definitions/UIAStep"
+                      },
+                      "requires_approval": {
+                        "const": true,
+                        "type": "boolean"
+                      },
+                      "resolution": {
+                        "const": "resolved",
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "step",
+                      "requires_approval",
+                      "resolution"
+                    ],
+                    "properties": {
+                      "step": {
+                        "$ref": "#/definitions/UIAStep"
+                      },
+                      "requires_approval": {
+                        "const": true,
+                        "type": "boolean"
+                      },
+                      "resolution": {
+                        "type": "string",
+                        "enum": [
+                          "missing",
+                          "ambiguous"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
     "JobState": {
       "type": "string",
       "enum": [
@@ -604,6 +1041,21 @@
     }
   },
   "anyOf": [
+    {
+      "$ref": "#/definitions/UIATarget"
+    },
+    {
+      "$ref": "#/definitions/VariableSlot"
+    },
+    {
+      "$ref": "#/definitions/UIAStep"
+    },
+    {
+      "$ref": "#/definitions/Playbook"
+    },
+    {
+      "$ref": "#/definitions/DryRunPreview"
+    },
     {
       "$ref": "#/definitions/JobState"
     },
