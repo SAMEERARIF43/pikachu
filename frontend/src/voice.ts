@@ -90,11 +90,12 @@ export function useVoice(connection: Connection | null, visible: boolean) {
 
   useEffect(() => {
     if (!api || pending) return
+    // Selecting an API runner alone must not start microphone polling.
+    if (!visible && !active && !mayCapture.current && !stopping.current) return
     if (!status && !failure) {
       void send()
       return
     }
-    if (!visible && !active && !failure) return
     let reading = false
     const timer = setInterval(async () => {
       if (reading) return

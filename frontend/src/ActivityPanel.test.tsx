@@ -348,3 +348,26 @@ it('keeps mute visible after a failed stop without claiming Privacy Pause', asyn
   expect(screen.getByText('Mute Microphone')).toBeEnabled()
   expect(screen.queryByText('Privacy Pause confirmed')).toBeNull()
 })
+
+it('lets mute preempt startup and ignores a late listening response', async () => {
+  let finish!: (response: Response) => void
+  const startup = new Promise<Response>((resolve) => { finish = resolve })
+  const fetcher = vi.fn(async (url: string) => {
+    if (url.endsWith('/voice/enable')) return startup
+    if (url.endsWith('/voice/mute')) return Response.json({ state: 'muted', available: true })
+    if (url.endsWith('/voice')) return Response.json({ state: 'off', available: true })
+    return Response.json(url.endsWith('/activity') ? settings : [])
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const onSignal = vi.fn()
+  const { rerender } = render(<ActivityPanel connection={connection} visible={false} />)
+  expect(fetcher).not.toHaveBeenCalled()
+  rerender(<ActivityPanel connection={connection} onSignal={onSignal} />)
+  fireEvent.click(await screen.findByText('Enable voice'))
+  fireEvent.click(screen.getByText('Mute Microphone'))
+  await screen.findByText('Microphone muted')
+  finish(Response.json({ state: 'listening', available: true }))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(onSignal).not.toHaveBeenCalledWith('listening')
+  expect(screen.getByText('Microphone muted')).toBeVisible()
+})
