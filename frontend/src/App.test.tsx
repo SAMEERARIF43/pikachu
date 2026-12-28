@@ -156,3 +156,20 @@ it('renders all eight poses with no remote art', () => {
     unmount()
   }
 })
+
+it('hands the launcher back to the selected private draft without sending or restarting', () => {
+  const runner = instant()
+  render(<App runner={runner} />)
+  fireEvent.click(button('Try sample'))
+  fireEvent.change(screen.getByLabelText('Subject'), { target: { value: 'Local edit' } })
+  fireEvent.click(button('Open launcher'))
+  expect(button('Privacy Pause')).toBeDisabled()
+  expect(button('Mute Microphone')).toBeDisabled()
+  fireEvent.click(button('Hide pet'))
+  expect(readPrefs().hidden).toBe(true)
+  fireEvent.click(button('Open Workspace'))
+  expect(screen.getByLabelText('Subject')).toHaveValue('Local edit')
+  expect(screen.getByText('Private draft — Nothing sent')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
+  expect(runner.tasks).toHaveLength(1)
+})

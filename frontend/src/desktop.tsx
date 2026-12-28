@@ -4,7 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useRef, useState } from 'react'
 import { petMask } from './petMask'
 import { X } from 'lucide-react'
-import { pebble, pack, PetView, PlainPet, type Pose } from './Pet'
+import { pebble, pack, PetView, PlainPet, poseLabel, type Pose } from './Pet'
 
 import { readLibrary } from './importPet'
 import type { Pet } from './pack'
@@ -148,6 +148,10 @@ export function FloatingPet() {
       <button
         className={'floating' + (prefs.reduced ? ' reduced' : '')}
         aria-label={'Open ' + prefs.name}
+        title={poseLabel[pose] + ' · Click to open or drag to move'}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') dragging.current = false
+        }}
         onPointerDown={(e) => {
           if (e.button !== 0) return
           dragging.current = false

@@ -1,18 +1,7 @@
-@font-face {
-  font-family: DM;
-  src: url('@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2');
-  font-weight: 100 1000;
-}
-@font-face {
-  font-family: Nunito;
-  src: url('@fontsource-variable/nunito/files/nunito-latin-wght-normal.woff2');
-  font-weight: 100 1000;
-}
 :root {
-  font:
-    15px/1.45 DM,
-    system-ui,
-    sans-serif;
+  --system: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font: 15px/1.5 var(--system);
+  -webkit-font-smoothing: antialiased;
   color-scheme: dark;
   color: #f7f9ff;
   --mint: #99f1ce;
@@ -90,12 +79,12 @@ header,
   justify-content: space-between;
 }
 header {
-  height: 66px;
+  height: 58px;
   padding: 0 25px;
   border-bottom: 1px solid var(--edge);
 }
 .brand {
-  font: 800 21px Nunito;
+  font: 800 20px var(--system);
   letter-spacing: -0.7px;
 }
 .brand svg {
@@ -103,7 +92,7 @@ header {
   height: 32px;
   background: var(--mint);
   color: #164839;
-  border-radius: 11px;
+  border-radius: 10px;
   padding: 5px;
 }
 .local,
@@ -173,7 +162,7 @@ textarea,
 select {
   color: inherit;
   font: inherit;
-  border-radius: 11px;
+  border-radius: 10px;
   border: 1px solid var(--edge);
   min-width: 0;
 }
@@ -274,7 +263,7 @@ main,
 aside {
   overflow: auto;
   scrollbar-width: thin;
-  scrollbar-color: #b9cbdf4d transparent;
+  scrollbar-color: var(--scroll) transparent;
   min-width: 0;
   padding: 28px 34px;
   scroll-padding: 16px;
@@ -557,7 +546,7 @@ aside {
 .portrait {
   padding: 0;
   width: 100%;
-  height: 194px;
+  height: 160px;
   flex-shrink: 0;
   background: #ffffff05;
   border-radius: 18px;
@@ -861,7 +850,7 @@ time {
     animation: work 0.85s ease-in-out infinite alternate;
   }
   .waiting {
-    animation: nod 3.6s ease-in-out infinite;
+    animation: nod .6s ease-out;
   }
   .question {
     animation: work 0.65s ease-in-out 2;
@@ -1071,16 +1060,23 @@ time {
 
 /* Workspace surfaces share the same appearance settings as onboarding. */
 .frame {
-  --panel: #20262f;
-  --rail: #191f27;
-  --canvas: #12171e;
-  --focus: #ffdb82;
+  --panel: #1b252c;
+  --muted: #b5c6cb;
+  --edge: #d6f8ec20;
+  --mint: #8de5c4;
+  --shadow: 0 3px 8px #0001, 0 14px 32px #0001;
+  --scroll: #50626a;
+  --rail: #141e24;
+  --canvas: #10181e;
+  --focus: #89e7db;
   background: var(--canvas);
 }
 .frame[data-theme='light'] {
   color-scheme: light;
   color: #172d32;
   --panel: #fff;
+  --scroll: #9bb3b2;
+  --shadow: 0 2px 5px #25433f06, 0 12px 32px #25433f08;
   --rail: #eaf0f0;
   --canvas: #f5f8f8;
   --mint: #006a53;
@@ -1099,7 +1095,7 @@ body:not(.transparent) #root:has(.frame:not(.welcome)) {width: 100%}
   border-radius: 0;
   box-shadow: none;
 }
-.frame header {background: var(--panel)}
+.frame header {background: var(--rail)}
 .welcome header {background: transparent}
 .frame aside:not([hidden]) {background-color: var(--rail)}
 .welcome aside:not([hidden]) {background: none}
@@ -1112,14 +1108,14 @@ body:not(.transparent) #root:has(.frame:not(.welcome)) {width: 100%}
 .frame .brand .rail-toggle {background: none; border: none}
 .brand .rail-toggle svg {background: none; color: var(--muted); padding: 0; border-radius: 0}
 .frame :focus-visible:not(main) {outline: 3px solid var(--focus); outline-offset: 3px}
-.skip-main {position: fixed; transform: translateY(-150%); padding: 10px; z-index: 5}
+.skip-main {position: fixed; top: 0; left: 0; transform: translateY(-150%); padding: 10px; z-index: 5}
 .skip-main:focus {transform: translate(10px,10px); background: var(--panel); color: inherit}
 .command-key, .palette .search button {color: var(--muted)}
-kbd {font: 12px DM; border: 1px solid var(--edge); border-radius: 5px; padding: 1px 5px}
+kbd {font: 12px var(--system); border: 1px solid var(--edge); border-radius: 5px; padding: 1px 5px}
 .palette {
   width: min(510px, 92vw);
   padding: 12px;
-  border-radius: 19px;
+  border-radius: 18px;
   border: 1px solid var(--edge);
   color: inherit;
   background: var(--panel);
@@ -1164,15 +1160,15 @@ kbd {font: 12px DM; border: 1px solid var(--edge); border-radius: 5px; padding: 
   line-height: 1.4;
 }
 .facts svg {color: var(--mint)}
-.results .draft textarea {min-height: 132px}
+.results .draft textarea {min-height: 104px}
 .results .draft .buttons {gap: 6px}
 .results .draft button {padding-inline: 10px}
-.detail .timeline {background: transparent; border: none; padding: 0; margin: 22px 0}
+.detail .timeline {background: transparent; border: none; padding: 0; margin: 18px 0}
 .timeline ol {
   display: flex;
   flex-wrap: wrap;
   gap: 14px 0;
-  margin-block: 14px;
+  margin-block: 9px;
 }
 .timeline li {
   flex: 1 1 115px;
@@ -1300,3 +1296,271 @@ kbd {font: 12px DM; border: 1px solid var(--edge); border-radius: 5px; padding: 
   left: 2%;
   right: auto;
 }
+
+/* The launcher shares the workspace window and its theme. */
+.frame.launcher {
+  display: grid;
+  grid-template: minmax(0,1fr) / minmax(0,1fr);
+  place-items: center;
+  padding: clamp(8px, 2vh, 24px);
+  background: radial-gradient(ellipse at 50% 25%, #203f45, transparent 68%), #0b1219;
+}
+.frame.launcher[data-theme=light] {
+  background: radial-gradient(ellipse at 50% 25%, #f8fcf6, transparent 65%), #dceae7;
+}
+.launcher .layout {
+  display: block;
+  width: min(532px,100%);
+  max-height: 100%;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll) transparent;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 24px;
+  box-shadow: 0 24px 80px #07181942, 0 6px 18px #00131e18;
+}
+.frame.launcher main {
+  --pad: clamp(14px,4vw,24px);
+  padding: 0 var(--pad) 14px;
+  overflow: visible;
+  width: 100%;
+}
+.launch-banner {
+  margin: 0 calc(-1 * var(--pad)) 20px;
+  position: relative;
+  isolation: isolate;
+  color: white;
+}
+.glade {
+  position: relative;
+  height: 154px;
+  background: radial-gradient(ellipse at 70% 90%, #88caae, transparent 54%),
+    linear-gradient(165deg,#152138,#234554 65%,#416b78);
+}
+.hills, .glade::after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.glade::after {
+  content: '';
+  background: linear-gradient(90deg, #102635e0, transparent 61%);
+}
+.glade-pet {
+  position: absolute;
+  left: 70%;
+  transform: translateX(-50%);
+  bottom: 9%;
+  width: min(25%,122px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  z-index: 1;
+  filter: drop-shadow(0 6px 5px #002e3566);
+}
+.identity {
+  position: absolute;
+  z-index: 1;
+  left: var(--pad);
+  bottom: 22%;
+  max-width: 46%;
+}
+.identity h1 {font-size: clamp(21px,5vw,29px); white-space: nowrap; text-overflow: ellipsis; overflow: hidden}
+.identity span {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  margin-top: 10px;
+  font-size: 13px;
+  font-weight: 650;
+  border-radius: 20px;
+  background: #0c2330e8;
+  border: 1px solid #ffffff29;
+}
+.identity .dot {color: inherit}
+.launch-tools {
+  position: absolute;
+  inset: 10px 10px auto auto;
+  display: flex;
+  gap: 5px;
+  z-index: 2;
+}
+.launch-tools button {
+  min-height: 31px;
+  width: 31px;
+  padding: 0;
+  border-radius: 50%;
+  background: #081b2b99;
+  border-color: #ffffff30;
+}
+.frame .launch-tools button:hover:enabled {background: #183643}
+.launch-tools svg {width: 16px}
+.launcher main > h2 {font-size: 20px; margin-block: 0 12px}
+.launcher main > h3 {margin: 18px 0 8px}
+.launcher .composer {
+  padding: 10px 12px;
+  margin: 0;
+  border-radius: 15px;
+  background: var(--canvas);
+}
+.frame.launcher .composer:focus-within {
+  border-color: var(--mint);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mint) 23%,transparent);
+}
+.frame.launcher .composer textarea {
+  font-size: 15px;
+  padding: 2px;
+  background: transparent;
+  border: none;
+  outline: none;
+  resize: none;
+}
+.composer .icon {width: 34px; min-height: 34px; border-radius: 50%}
+.launcher .chips {margin: 0 0 9px; gap: 7px}
+.launcher .chips button {font-size: 13px; min-height: 40px; padding: 7px 10px}
+.launcher .recent {font-size: 13px; text-align: left}
+.launcher small {font-size: 12px}
+.launch-summary, .launch-footer, .quick-safety {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  align-items: center;
+  border-top: 1px solid var(--edge);
+  padding-top: 10px;
+  margin-top: 16px;
+}
+.launch-summary button, .launch-footer button {
+  font-size: 13px;
+  padding: 5px 3px;
+  min-height: 32px;
+  border: none;
+  background: none;
+}
+.launch-summary > button:last-child, .launch-footer button:last-child {margin-left:auto; color:var(--mint)}
+.launch-summary .launch-counts button {font-size: 12px; color: var(--muted); padding-inline: 6px}
+.launch-counts button + button {margin-left: 4px}
+.quick-safety {margin: 0; border: none; padding-top: 6px}
+.quick-safety .buttons {margin: 0; gap: 6px}
+.quick-safety button {padding: 6px 9px; font-size: 12px; min-height: 34px}
+.frame button:not(.primary):disabled {color: var(--muted); background: transparent; border-style: dashed}
+.launcher :is(.launch-footer, .launch-summary, .quick-safety) svg {width: 16px}
+.launch-footer button:last-child {background:var(--wash); padding: 7px 12px}
+.launch-footer {margin-top: 13px}
+@media (max-width: 510px) {
+  .glade {height: 138px}
+  .glade-pet {width: min(28%,90px)}
+  .identity {bottom: 16%; max-width: 49%}
+  .identity span {padding-inline: 6px; font-size: 12px}
+  .launcher .chips button {padding-inline: 5px; font-size: 12px; gap: 4px}
+  .launch-summary .launch-counts {order: 1; flex-basis: 100%}
+  .launcher .composer small {max-width: 78%}
+}
+
+/* Review surfaces */
+.frame nav button {font-size: 14px; min-height: 40px}
+.frame nav [aria-current] {background: color-mix(in srgb, var(--mint) 11%, transparent)}
+.frame .tools button {min-height: 35px}
+.frame .tools .icon {width: 34px}
+.frame .tools .command-key {background: transparent}
+.frame:not(.welcome,.launcher) aside {background: var(--rail)}
+.frame .portrait .hero {max-width: 106px; left: 50%; translate: -50% 0; bottom: 19%}
+.detail .meeting {
+  padding: 12px 0 14px;
+  margin: 0;
+  border: none;
+  border-bottom: 1px solid var(--edge);
+  border-radius: 0;
+  background: transparent;
+}
+.detail .meeting h3 {color: var(--mint)}
+.detail .meeting h2 {margin-top: 5px; font-size: 28px}
+.detail .buttons:empty {display: none}
+.detail-top {margin: 0 0 4px}
+.detail .timeline {color: var(--muted)}
+.timeline li:not(:last-child)::after {background: color-mix(in srgb, var(--mint) 38%, transparent)}
+.timeline time {font-variant-numeric: tabular-nums; font-size: 11px}
+.timeline .milestone {background: color-mix(in srgb, var(--mint) 10%, transparent)}
+.timeline [aria-current] .milestone {background: var(--mint); color: var(--canvas)}
+.results {align-items: start}
+.results > section {box-shadow: var(--shadow)}
+.results .facts h2 {padding-block: 4px 12px; border-bottom: 1px solid var(--edge)}
+.results .facts p {font-size: 14px; line-height: 1.6}
+.results .draft h3 {
+  color: var(--mint);
+  background: color-mix(in srgb,var(--mint) 10%,transparent);
+  border-radius: 9px;
+  font-size: 15px;
+  padding: 9px 12px;
+  margin-bottom: 9px;
+}
+.results .draft p {font-size: 14px; margin: 10px 0}
+.results .draft label {margin-top: 10px}
+.results .draft :is(input,textarea) {font-size: 14px; margin-top: 5px}
+.results .draft .buttons {margin-bottom: 9px}
+.palette .search input {background:var(--canvas); border:1px solid var(--edge)}
+.palette [role=option][aria-selected=true] {background:color-mix(in srgb,var(--mint) 12%,transparent)}
+.frame .empty {border: none; background: none; padding-top: 12vh}
+@media (min-width: 1101px) {
+  .frame.detail main {padding-block: 16px 28px}
+  .results {grid-template-columns: 1fr 1fr; gap: 20px}
+  .results > section {padding: 20px 22px}
+}
+.frame.tracking main {width: min(100%, 950px); justify-self: center}
+.daily {gap: 14px; margin: 16px 0; font-size: 14px}
+.daily h2 {margin: 0 0 8px; font-size: 26px}
+.daily p {margin: 0}
+.daily button {font-size: 13px; min-height: 36px}
+.daily .safety-line, .offline-note, .capture-options, .time-summary > * {
+  padding: 15px 18px;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+}
+.safety-line, .offline-note, .capture-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.safety-line > svg, .offline-note > svg {color: var(--mint)}
+.safety-line [role=status] {flex: 1 1 140px; color: var(--muted)}
+.capture-options:empty {display: none}
+.capture-options p, .capture-options small {flex-basis: 100%}
+.capture-options select {width: auto; max-width: 100%; margin: 0 0 0 8px}
+.label-consent {display: flex; flex-basis: 100%; gap: 8px; align-items: center; padding-top: 10px}
+.time-summary {display:grid; grid-template-columns: repeat(auto-fit,minmax(min(245px,100%),1fr)); gap: 12px}
+.time-summary b {font-size: 18px; font-variant-numeric: tabular-nums}
+.time-summary small {margin: 5px 0}
+.offline-note div {flex: 1 1 200px}
+.launcher .daily {padding: 12px; background: var(--canvas); border-radius: 14px}
+.launcher .daily h2 {font-size: 17px}
+.pet-surface .floating:active {cursor: grabbing}
+.pet-surface .floating:hover .pet {filter: brightness(1.07)}
+.pet-surface .floating .badge {top: 5%; left: 2%}
+.image-pet .badge svg {color: #102733; background: transparent}
+
+@media (min-width: 365px) and (max-width: 710px) {
+  .launcher .chips {grid-template-columns: repeat(2, minmax(0, 1fr))}
+  .launcher .chips svg {width: 15px}
+  .frame nav {display: grid; grid-template-columns: repeat(2, minmax(0,1fr))}
+  .frame nav button {font-size: 12px; min-height: 34px}
+}
+@media (max-width: 460px) {
+  .launcher .launch-summary {margin-top: 10px; gap: 0}
+  .launcher .launch-counts button {min-height: 27px; padding-block: 2px}
+  .launcher .launch-footer {margin-top: 10px; padding-top: 7px}
+  .launcher main > h3 {margin-top: 10px}
+  .launcher .launch-banner {margin-bottom: 14px}
+  .launcher .glade-pet {width: min(25%,82px)}
+  .launcher .composer small {font-size: 11px}
+  .launcher .composer textarea {font-size: 14px}
+  .capture-options select {display: block; margin: 5px 0}
+}
+.safety-line[data-alert=pause] > svg {color: #ffce77}
+.safety-line[data-alert=error] > svg {color: #ff96a3}
+[data-theme=light] .safety-line[data-alert=pause] > svg {color: #87520a}
+[data-theme=light] .safety-line[data-alert=error] > svg {color: #af253d}
+.daily .recap {margin: 0; padding: 10px 16px; background: var(--wash)}
+.daily .recap p {margin-top: 6px}

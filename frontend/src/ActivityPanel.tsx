@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, type Connection } from './api'
 import type { Signal } from './Pet'
+import { Mic, MicOff, ShieldCheck, Clock3, BarChart3 } from 'lucide-react'
 import { useVoice } from './voice'
 import { ActivityClient, control, type Controls, type Changes } from './activity'
 
@@ -13,7 +14,13 @@ type Props = {
   onMicRisk?: (active: boolean) => void
 }
 
-export function ActivityPanel({ connection, visible = true, compact = false, onSignal, onMicRisk }: Props) {
+export function ActivityPanel({
+  connection,
+  visible = true,
+  compact = false,
+  onSignal,
+  onMicRisk,
+}: Props) {
   const api = useMemo(() => connection && new ActivityClient(connection), [connection])
   const [settings, setSettings] = useState<Controls>()
   const [history, setHistory] = useState<HistoryData>()
@@ -31,11 +38,21 @@ export function ActivityPanel({ connection, visible = true, compact = false, onS
 
   const [duplicate, setDuplicate] = useState(false)
   const voice = useVoice(connection, visible)
-  const signal = voice.signal ?? (retry ? 'error'
-    : (settings?.paused && voice.confirmedQuiet) || settings?.blocked ? 'tracking-paused'
-    : error ? 'error' : undefined)
-  useEffect(() => { onSignal?.(signal) }, [signal, onSignal])
-  useEffect(() => { onMicRisk?.(voice.mustStop) }, [voice.mustStop, onMicRisk])
+  const signal =
+    voice.signal ??
+    (retry
+      ? 'error'
+      : (settings?.paused && voice.confirmedQuiet) || settings?.blocked
+        ? 'tracking-paused'
+        : error
+          ? 'error'
+          : undefined)
+  useEffect(() => {
+    onSignal?.(signal)
+  }, [signal, onSignal])
+  useEffect(() => {
+    onMicRisk?.(voice.mustStop)
+  }, [voice.mustStop, onMicRisk])
 
   function suspend() {
     setDuplicate(false)
@@ -59,9 +76,11 @@ export function ActivityPanel({ connection, visible = true, compact = false, onS
           read.current++
           void suspend().catch(() => {})
           setSettings(result.state)
-          setError(result.blocked
-            ? 'Capture suspended. Policy or consent changed.'
-            : 'Interval rejected. Capture suspended. Review consent before restarting.')
+          setError(
+            result.blocked
+              ? 'Capture suspended. Policy or consent changed.'
+              : 'Interval rejected. Capture suspended. Review consent before restarting.',
+          )
           return
         }
         setDuplicate(result === 'duplicate')
@@ -70,9 +89,10 @@ export function ActivityPanel({ connection, visible = true, compact = false, onS
         if (controller.signal.aborted) return
         const id = ++read.current
         void suspend().catch(() => {})
-        const reason = err instanceof ApiError
-          ? 'Activity request rejected (' + err.status + ').'
-          : 'Interval unconfirmed.'
+        const reason =
+          err instanceof ApiError
+            ? 'Activity request rejected (' + err.status + ').'
+            : 'Interval unconfirmed.'
         setError(reason + ' Capture suspended. Checking consent…')
         try {
           const fresh = await client.controls()
@@ -97,7 +117,14 @@ export function ActivityPanel({ connection, visible = true, compact = false, onS
     try {
       const state = await api.controls()
       if (id !== read.current) return
-      if (samples.current && (state.blocked || state.paused || !state.enabled || settings?.generation !== state.generation)) await suspend()
+      if (
+        samples.current &&
+        (state.blocked ||
+          state.paused ||
+          !state.enabled ||
+          settings?.generation !== state.generation)
+      )
+        await suspend()
       if (id !== read.current) return
       setSettings(state)
       const data = await api.historyData()
@@ -140,8 +167,13 @@ export function ActivityPanel({ connection, visible = true, compact = false, onS
           voice.send('mute'),
           api.controls(change, settings?.generation),
         ])
-        if (native.status === 'rejected' || server.status === 'rejected' ||
-            mute.status === 'rejected' || !mute.value) throw Error('Pause unconfirmed')
+        if (
+          native.status === 'rejected' ||
+          server.status === 'rejected' ||
+          mute.status === 'rejected' ||
+          !mute.value
+        )
+          throw Error('Pause unconfirmed')
         setSettings(server.value)
       } else if (change === 'delete') {
         await reset
@@ -201,51 +233,129 @@ export function ActivityPanel({ connection, visible = true, compact = false, onS
     }
   }
 
+  const captureStatus =
+    busy ||
+    error ||
+    (running
+      ? duplicate
+        ? 'Watcher on · interval already recorded'
+        : 'Watcher on · uncertain contexts skipped'
+      : settings?.paused
+        ? voice.confirmedQuiet
+          ? 'Privacy Pause confirmed'
+          : 'Activity paused. Microphone stop unconfirmed.'
+        : settings?.blocked
+          ? 'Capture disabled by local policy'
+          : 'Local capture off')
+  const pauseButton = retry ? (
+    <button disabled={!!busy} onClick={() => update({ paused: true })}>
+      Retry pause
+    </button>
+  ) : (
+    (!settings?.paused || (compact && !visible)) && (
+      <button disabled={!api || !!busy} onClick={() => update({ paused: true })}>
+        <ShieldCheck />
+        Privacy Pause
+      </button>
+    )
+  )
+  if (compact && !visible) {
+    const summary = history?.summaries[1]
+    const micStatus = voice.mustStop
+      ? voice.message
+      : voice.confirmedQuiet
+        ? 'Last check · ' + voice.message
+        : ''
+    return (
+      <div className="quick-safety">
+        <div className="buttons">
+          {pauseButton}
+          <button
+            aria-label="Mute Microphone"
+            disabled={!api || voice.pending === 'mute'}
+            onClick={() => void voice.send('mute')}
+          >
+            <MicOff />
+            Mute Mic
+          </button>
+        </div>
+        <small role="status">
+          {!api
+            ? 'Local sample · Tracking and voice unavailable'
+            : [
+                settings?.paused && !busy && !error
+                  ? 'Last confirmed · Activity paused'
+                  : captureStatus,
+                micStatus,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+        </small>
+        {api && (
+          <small>
+            {summary
+              ? 'Last snapshot · 24h · ' +
+                summary.active +
+                ' min active · ' +
+                summary.idle +
+                ' min AFK'
+              : 'Open Daily activity for your summary.'}
+          </small>
+        )}
+      </div>
+    )
+  }
   if (!visible && !voice.mustStop && !running && !retry && !busy && !error) return null
-  const active = settings?.enabled && !settings.paused
   const end = Math.floor(Date.now() / 60000) * 60
   return (
-    <section className="surface" aria-label="Daily activity controls">
+    <section className="surface daily" aria-label="Daily activity controls">
       {visible && <h2>Daily activity</h2>}
       {!api ? (
-        <p>Activity unavailable in Local sample. Choose an API runner in Settings.</p>
+        <div className="offline-note">
+          <ShieldCheck />
+          <div>
+            <h3>Local sample</h3>
+            <p>
+              Activity unavailable in Local sample. Choose a connected workspace in Settings to use
+              tracking and voice.
+            </p>
+          </div>
+        </div>
       ) : (
         <>
-          <div role="status">{voice.message}</div>
-          {voice.canMute && (
-            <button disabled={voice.pending === 'mute'} onClick={() => void voice.send('mute')}>
-              Mute Microphone
-            </button>
-          )}
-          {visible && voice.canEnable && settings && !settings.paused && !busy && !retry && (
-            <button onClick={() => void voice.send('enable')}>Enable voice</button>
-          )}
-          {visible && (voice.active || voice.muted) && !voice.pending && (
-            <button onClick={() => void voice.send('disable')}>Disable voice</button>
-          )}
-          <div role="status">
-            {busy ||
-              error ||
-              (running
-                ? duplicate ? 'Watcher on · interval already recorded' : 'Watcher on · uncertain contexts skipped'
-                : settings?.paused
-                  ? voice.confirmedQuiet ? 'Privacy Pause confirmed' : 'Activity paused. Microphone stop unconfirmed.'
-                  : settings?.blocked ? 'Capture disabled by local policy' : 'Local capture off')}
-          </div>
-          <fieldset disabled={!!busy}>
-            {retry ? (
-              <button onClick={() => update({ paused: true })}>Retry pause</button>
-            ) : (
-              (active || ((visible || voice.mustStop) && !settings?.paused)) && <button onClick={() => update({ paused: true })}>Privacy Pause</button>
+          <div className="safety-line">
+            <Mic />
+            <strong>Voice</strong>
+            <div role="status">{voice.message}</div>
+            {voice.canMute && (
+              <button disabled={voice.pending === 'mute'} onClick={() => void voice.send('mute')}>
+                Mute Microphone
+              </button>
             )}
+            {visible && voice.canEnable && settings && !settings.paused && !busy && !retry && (
+              <button onClick={() => void voice.send('enable')}>Enable voice</button>
+            )}
+            {visible && (voice.active || voice.muted) && !voice.pending && (
+              <button onClick={() => void voice.send('disable')}>Disable voice</button>
+            )}
+          </div>
+          <div
+            className="safety-line"
+            data-alert={error ? 'error' : busy || settings?.paused ? 'pause' : undefined}
+          >
+            <ShieldCheck />
+            <strong>Tracking</strong>
+            <div role="status">{captureStatus}</div>
+            {pauseButton}
+          </div>
+          <fieldset className="capture-options" disabled={!!busy}>
             {visible && !retry && (
               <>
                 {settings && (
                   <>
                     <p>
-                      Windows records complete minutes in packaged Notepad and Paint and marks idle
-                      time after five minutes. Browsers and unknown contexts are skipped. A selected
-                      project applies to eligible editor minutes until paused.
+                      On Windows, count full minutes in selected Microsoft Store apps. Away time
+                      starts after five minutes. Browsers and unknown apps are skipped.
                     </p>
                     {!running && (
                       <label>
@@ -267,7 +377,9 @@ export function ActivityPanel({ connection, visible = true, compact = false, onS
                     )}
                     {!running && (settings.enabled || !settings.paused) && (
                       <button
-                        disabled={!apps || (settings.blocked && settings.enabled && !settings.paused)}
+                        disabled={
+                          !apps || (settings.blocked && settings.enabled && !settings.paused)
+                        }
                         onClick={() => update({ enabled: true, paused: false })}
                       >
                         {!settings.enabled
@@ -282,15 +394,19 @@ export function ActivityPanel({ connection, visible = true, compact = false, onS
                         Disable tracking
                       </button>
                     )}
-                    <label>
+                    <label className="label-consent">
                       <input
                         type="checkbox"
                         checked={settings.labels}
                         disabled={!settings.enabled || (!running && !settings.paused)}
                         onChange={() => update({ labels: !settings.labels })}
                       />{' '}
-                      Include allowlisted labels
+                      Include approved project labels (optional)
                     </label>
+                    <small>
+                      Selected labels apply to editor minutes until paused. Window titles and
+                      document text are excluded.
+                    </small>
                     {settings.labels && running && (
                       <label>
                         Editor project
@@ -324,27 +440,37 @@ export function ActivityPanel({ connection, visible = true, compact = false, onS
               !error && <p>Loading activity…</p>
             ) : (
               <>
-                {([12, 24] as const).map((hours) => {
-                  const summary = history.summaries[hours === 12 ? 0 : 1]
-                  if (summary) return (
-                    <p key={hours}>
-                      {hours}h · {summary.active} min active · {summary.idle} min AFK
-                      {summary.categories.length ? ' · ' + summary.categories.join(', ') : ''}
-                    </p>
-                  )
-                  const rows = history.intervals.filter(
-                    (i) => i.start >= end - hours * 3600 && i.start < end,
-                  )
-                  const idle = rows.filter((i) => i.kind === 'afk').length
-                  return (
-                    <p key={hours}>
-                      {hours}h ·{' '}
-                      {rows.length
-                        ? rows.length - idle + ' min active · ' + idle + ' min AFK'
-                        : 'No recorded activity'}
-                    </p>
-                  )
-                })}
+                <h3>
+                  <BarChart3 />
+                  Recorded time
+                </h3>
+                <div className="time-summary">
+                  {([12, 24] as const).map((hours) => {
+                    const summary = history.summaries[hours === 12 ? 0 : 1]
+                    if (summary)
+                      return (
+                        <div key={hours}>
+                          <small>Last {hours} hours</small>
+                          <b>{summary.active} min active</b> · {summary.idle} min AFK
+                          {summary.categories.length > 0 && (
+                            <small>{summary.categories.join(' · ')}</small>
+                          )}
+                        </div>
+                      )
+                    const rows = history.intervals.filter(
+                      (i) => i.start >= end - hours * 3600 && i.start < end,
+                    )
+                    const idle = rows.filter((i) => i.kind === 'afk').length
+                    return (
+                      <p key={hours}>
+                        {hours}h ·{' '}
+                        {rows.length
+                          ? rows.length - idle + ' min active · ' + idle + ' min AFK'
+                          : 'No recorded activity'}
+                      </p>
+                    )
+                  })}
+                </div>
                 {!compact && (
                   <details>
                     <summary>Recorded minutes ({history.intervals.length})</summary>
@@ -355,13 +481,17 @@ export function ActivityPanel({ connection, visible = true, compact = false, onS
                     ))}
                   </details>
                 )}
-                <h3>Daily recaps</h3>
+                <h3>
+                  <Clock3 />
+                  Daily recaps
+                </h3>
                 {!history.recaps.length && <p>No recaps yet.</p>}
                 {history.recaps.slice(compact ? -1 : 0).map((r) => (
-                  <p key={r.day}>
-                    {r.day} · {r.active_minutes} min active · {r.afk_minutes} min AFK ·{' '}
-                    {r.suggestion}
-                  </p>
+                  <article key={r.day} className="recap">
+                    <strong>{r.day}</strong> · {r.active_minutes} min active · {r.afk_minutes} min
+                    AFK
+                    <p>{r.suggestion}</p>
+                  </article>
                 ))}
               </>
             ))}
