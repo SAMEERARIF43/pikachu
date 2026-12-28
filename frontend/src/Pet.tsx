@@ -211,7 +211,7 @@ export const VectorPet: PetRenderer = ({
   const fill = (key: string) => 'url(#' + id + key + ')'
   const stone = kind === 'pebble'
   const byte = kind === 'byte'
-  const tilt = pose === 'question' ? 9 : pose === 'sleeping' ? -5 : 0
+  const tilt = pose === 'question' ? 9 : pose === 'sleeping' ? -5 : pose === 'thinking' ? -8 : 0
   const Badge = badges[pose]
   return (
     <svg
@@ -359,9 +359,16 @@ export const VectorPet: PetRenderer = ({
       })}
       {pose !== 'neutral' && (
         <g transform="translate(36 43)">
-          <circle r="32" fill="#112633" />
-          <circle r="28" fill={accents[pose]} />
-          <Badge x="-17" y="-17" width="34" height="34" stroke="#112633" strokeWidth="2.6" />
+          <g fill={accents[pose]} stroke="#112633" strokeWidth="6">
+            {pose === 'error' ? (
+              <path d="M-13-30H13L30-13V13L13 30H-13L-30 13V-13Z" />
+            ) : pose === 'tracking-paused' ? (
+              <rect x="-29" y="-29" width="58" height="58" rx="12" />
+            ) : (
+              <circle r="28" />
+            )}
+          </g>
+          <Badge x="-18" y="-18" width="36" height="36" stroke="#112633" strokeWidth="2.6" />
         </g>
       )}
     </svg>
@@ -400,8 +407,7 @@ export function Scene({
   )
 }
 
-// A wide, static landscape for the launcher. The pet itself uses the floating renderer.
-export function Glade({
+export function PetIdentity({
   name,
   hidden,
   plain,
@@ -414,48 +420,15 @@ export function Glade({
 }) {
   const { pose } = appearance
   return (
-    <div className="glade">
-      <svg className="hills" viewBox="0 0 520 154" preserveAspectRatio="none" aria-hidden="true">
-        {Array.from({ length: 32 }, (_, i) => (
-          <circle
-            key={i}
-            cx={(i * 67 + 18) % 520}
-            cy={(i * 37 + 8) % 96}
-            r={i % 4 ? 0.85 : 1.55}
-            fill="#eefdd5"
-            opacity={i % 3 ? 0.5 : 0.95}
-          />
-        ))}
-        <path d="M281 20a14 14 0 1 0 16 21Q277 43 281 20" fill="#fff9cc" />
-        <path fill="#47727a" d="M140 154L266 81l33 12 49-31 30 26 31-11 28 9 83-45v113Z" />
-        <path fill="#23505a" d="M84 154L239 109l34-8 37 5 27-13 85 21 98-40v80Z" />
-        {[0, 1].map((layer) => (
-          <g key={layer} fill={layer ? '#102e38' : '#173e48'}>
-            {Array.from({ length: 28 }, (_, i) => {
-              const x = i * 20 + 7 * layer
-              const scale = (x < 210 ? 0.2 : x > 430 ? 0.9 : 0.47) + ((i * 17) % 7) / 16
-              return (
-                <path
-                  key={i}
-                  transform={'translate(' + x + ' ' + (146 + layer * 20) + ') scale(' + scale + ')'}
-                  d="M0-78L-11-52H-6L-16-32H-9L-21-9H-3V4H3V-9H21L9-32H16L6-52H11Z"
-                />
-              )
-            })}
-          </g>
-        ))}
-        <path fill="#102e38" d="M0 113 Q84 110 193 136 T385 127 T520 117V154H0Z" />
-        <ellipse cx="370" cy="135" rx="61" ry="6" fill="#568e77" />
-        <ellipse cx="370" cy="134" rx="43" ry="4" fill="#1a4545" />
-      </svg>
+    <div className="pet-identity">
       {!hidden && (
-        <div className="glade-pet">
+        <div className="avatar">
           {plain ? <PlainPet pose={pose} /> : <PetView {...appearance} />}
         </div>
       )}
       <div className="identity">
         <h1>{name}</h1>
-        <span role="status" style={{ color: accents[pose] }}>
+        <span role="status" data-state={states[pose]}>
           <i className="dot" />
           {pose === 'tracking-paused' ? 'Paused at last check' : poseLabel[pose]}
         </span>

@@ -38,7 +38,7 @@ import { MemoryPanel } from './Memory'
 import { HistoryActions } from './History'
 import { ApiRunner } from './apiRunner'
 import { RunnerSettings, readConfig } from './RunnerSettings'
-import { Glade, Scene, pack, pebble, companionPose, type Signal } from './Pet'
+import { PetIdentity, PetView, PlainPet, Scene, pack, pebble, companionPose, type Signal } from './Pet'
 import { Gallery } from './Gallery'
 import { readLibrary } from './importPet'
 import { readPrefs, useDesktop, type Preferences } from './desktop'
@@ -107,7 +107,6 @@ function Launcher({
         </button>
       ) : (
         <>
-          <h2>What can I help with?</h2>
           <div className="composer">
             <textarea
               aria-label="Sample request"
@@ -138,7 +137,7 @@ function Launcher({
               </button>
             </div>
           </div>
-          <h3>Quick samples</h3>
+          <h3>Quick samples <small>Fictional data</small></h3>
           <div className="chips">
             {scenarios.map((key) => {
               const Icon = icons[key]
@@ -146,11 +145,12 @@ function Launcher({
                 <button onClick={() => run(key)} key={key} disabled={blocked}>
                   <Icon />
                   {titles[key]}
+                  <ChevronRight />
                 </button>
               )
             })}
           </div>
-          <small>These four samples use fictional data. Other text opens the meeting brief.</small>
+          <small className="sample-note">Other requests open the sample meeting brief.</small>
         </>
       )}
       {recent.length > 0 && (
@@ -466,7 +466,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                     <Command /> ⇧ Space
                   </span>
                 ) : (
-                  <Scene pet={pet} pose={pose} {...prefs} />
+                  prefs.plain ? <PlainPet pose={pose} /> : <PetView pet={pet} pose={pose} {...prefs} />
                 )}
               </button>
               <div className="companion">
@@ -516,7 +516,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
         <main id="workspace" ref={heading} tabIndex={-1}>
           {page === 'launcher' && (
             <div className="launch-banner">
-              <Glade {...prefs} name={name} pose={pose} pet={pet} />
+              <PetIdentity {...prefs} name={name} pose={pose} pet={pet} />
               <div className="launch-tools">
                 <button aria-label={themeLabel} title={themeLabel} onClick={toggleTheme}>
                   {prefs.light ? <Moon /> : <Sun />}
@@ -603,7 +603,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                 <button aria-label="Daily activity" onClick={() => go('tracking')}>
                   <History />Daily activity
                 </button>
-                <div className="launch-counts">
+                <div className="launch-counts" hidden={!active.length && !attention.length}>
                   <button onClick={() => activity('Active')}>{active.length} active</button>
                   <button onClick={() => activity('Needs attention')}>{attention.length} to review</button>
                 </div>

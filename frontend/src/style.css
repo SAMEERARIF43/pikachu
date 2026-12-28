@@ -144,7 +144,7 @@ small,
 small {
   display: block;
 }
-.lucide {
+.lucide:where(:not(.pet *)) {
   width: 18px;
   height: 18px;
   flex-shrink: 0;
@@ -544,19 +544,14 @@ aside {
   color: #ffbbc4;
 }
 .portrait {
-  padding: 0;
   width: 100%;
-  height: 160px;
+  height: 96px;
+  padding: 0;
   flex-shrink: 0;
-  background: #ffffff05;
-  border-radius: 18px;
+  background: none;
   border: none;
 }
-.portrait .hero {
-  width: 58%;
-  left: 21%;
-  bottom: 21%;
-}
+.portrait .plain {width: 56px; height: 56px; padding: 10px}
 .companion {
   text-align: center;
 }
@@ -628,37 +623,12 @@ nav [aria-current],
   padding: 17px 20px;
   margin-top: 18px;
 }
-.composer {
-  background: #0b101a80;
-  padding: 13px;
-}
-.composer:focus-within {
-  border-color: var(--mint);
-  box-shadow: 0 0 0 2px #99f1ce4a;
-}
-.composer textarea {
-  padding: 6px;
-  margin: 0;
-  background: none;
-  border: none;
-  font-size: 17px;
-  outline: none;
-}
-.chips,
 .filters,
 .buttons {
   display: flex;
   flex-wrap: wrap;
   gap: 9px;
   margin: 12px 0;
-}
-.chips {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-}
-.chips button {
-  justify-content: start;
-  min-height: 44px;
 }
 .chips svg,
 h3 svg,
@@ -900,9 +870,7 @@ time {
   .gallery {
     gap: 6px;
   }
-  .chips button {
-    padding: 8px;
-  }
+
 }
 @media (max-width: 710px) {
   header {
@@ -955,14 +923,6 @@ time {
     float: left;
     margin-right: 14px;
   }
-  .portrait .hero {
-    width: 70px;
-    left: 12px;
-  }
-  .portrait .forest {
-    height: 100%;
-    top: 0;
-  }
   .companion {
     text-align: left;
     padding: 19px 0 0;
@@ -987,8 +947,7 @@ time {
   aside > .shortcut {
     display: none;
   }
-  .custom,
-  .chips {
+  .custom {
     grid-template-columns: 1fr;
   }
   .gallery button {
@@ -1060,6 +1019,13 @@ time {
 
 /* Workspace surfaces share the same appearance settings as onboarding. */
 .frame {
+  --space: 8px;
+  --inset: clamp(16px, 2vw, 24px);
+  --radius: 12px;
+  --secondary: 13px;
+  --tint: color-mix(in srgb, var(--mint) 10%, transparent);
+  --warning: #ffce77;
+  --danger: #ff96a3;
   --panel: #1b252c;
   --muted: #b5c6cb;
   --edge: #d6f8ec20;
@@ -1074,6 +1040,8 @@ time {
 .frame[data-theme='light'] {
   color-scheme: light;
   color: #172d32;
+  --warning: #87520a;
+  --danger: #af253d;
   --panel: #fff;
   --scroll: #9bb3b2;
   --shadow: 0 2px 5px #25433f06, 0 12px 32px #25433f08;
@@ -1123,7 +1091,9 @@ kbd {font: 12px var(--system); border: 1px solid var(--edge); border-radius: 5px
 }
 .palette::backdrop {background: #070f1c85; backdrop-filter: blur(6px)}
 .palette .search {display: flex; gap: 12px; align-items: center; padding: 6px 8px 14px}
-.palette .search input {margin: 0; font-size: 16px}
+.palette .search input {margin: 0; font-size: 16px; background: transparent; border: none}
+.palette .search {border-bottom: 1px solid var(--edge); margin-bottom: var(--space)}
+.palette p {padding: 16px; color: var(--muted)}
 .palette [role=listbox] {overflow: auto; max-height: 50dvh}
 .palette [role=option] {
   width: 100%;
@@ -1137,18 +1107,24 @@ kbd {font: 12px var(--system); border: 1px solid var(--edge); border-radius: 5px
 .results {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
-  gap: 18px;
-  margin-top: 18px;
+  gap: 1px;
+  margin-top: 24px;
+  background: var(--edge);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  overflow: hidden;
 }
 .results > section {
   margin: 0;
-  padding: clamp(16px, 2vw, 24px);
+  padding: var(--inset);
   min-width: 0;
   overflow-wrap: anywhere;
-  border: 1px solid var(--edge);
+  border: 0;
+  border-radius: 0;
   background: var(--panel);
-  border-radius: 18px;
 }
+.results .draft {background: var(--rail)}
+.results .facts:only-child {grid-column: 1 / -1}
 .results .facts h2, .results .draft h3 {
   display: flex;
   gap: 9px;
@@ -1248,8 +1224,6 @@ kbd {font: 12px var(--system); border: 1px solid var(--edge); border-radius: 5px
 }
 @media (min-width: 711px) and (max-width: 1100px) {
   .frame.detail main {padding: 18px}
-  .results {gap: 12px}
-  .results > section {padding: 16px}
   .timeline li {flex-basis: 95px}
   .results .draft .buttons {flex-wrap: wrap}
 }
@@ -1297,163 +1271,111 @@ kbd {font: 12px var(--system); border: 1px solid var(--edge); border-radius: 5px
   right: auto;
 }
 
-/* The launcher shares the workspace window and its theme. */
+/* Companion command sheet */
 .frame.launcher {
-  display: grid;
   grid-template: minmax(0,1fr) / minmax(0,1fr);
   place-items: center;
-  padding: clamp(8px, 2vh, 24px);
-  background: radial-gradient(ellipse at 50% 25%, #203f45, transparent 68%), #0b1219;
-}
-.frame.launcher[data-theme=light] {
-  background: radial-gradient(ellipse at 50% 25%, #f8fcf6, transparent 65%), #dceae7;
+  padding: var(--space);
 }
 .launcher .layout {
   display: block;
-  width: min(532px,100%);
+  width: min(560px,100%);
   max-height: 100%;
   overflow: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--scroll) transparent;
   background: var(--panel);
   border: 1px solid var(--edge);
-  border-radius: 24px;
-  box-shadow: 0 24px 80px #07181942, 0 6px 18px #00131e18;
+  border-radius: 18px;
+  box-shadow: 0 24px 64px #07181926, var(--shadow);
 }
 .frame.launcher main {
-  --pad: clamp(14px,4vw,24px);
-  padding: 0 var(--pad) 14px;
+  padding: 0 var(--inset);
   overflow: visible;
   width: 100%;
 }
-.launch-banner {
-  margin: 0 calc(-1 * var(--pad)) 20px;
-  position: relative;
-  isolation: isolate;
-  color: white;
-}
-.glade {
-  position: relative;
-  height: 154px;
-  background: radial-gradient(ellipse at 70% 90%, #88caae, transparent 54%),
-    linear-gradient(165deg,#152138,#234554 65%,#416b78);
-}
-.hills, .glade::after {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-.glade::after {
-  content: '';
-  background: linear-gradient(90deg, #102635e0, transparent 61%);
-}
-.glade-pet {
-  position: absolute;
-  left: 70%;
-  transform: translateX(-50%);
-  bottom: 9%;
-  width: min(25%,122px);
-  aspect-ratio: 1;
-  display: grid;
-  place-items: center;
-  z-index: 1;
-  filter: drop-shadow(0 6px 5px #002e3566);
-}
-.identity {
-  position: absolute;
-  z-index: 1;
-  left: var(--pad);
-  bottom: 22%;
-  max-width: 46%;
-}
-.identity h1 {font-size: clamp(21px,5vw,29px); white-space: nowrap; text-overflow: ellipsis; overflow: hidden}
-.identity span {
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 10px;
-  margin-top: 10px;
-  font-size: 13px;
-  font-weight: 650;
-  border-radius: 20px;
-  background: #0c2330e8;
-  border: 1px solid #ffffff29;
-}
-.identity .dot {color: inherit}
-.launch-tools {
-  position: absolute;
-  inset: 10px 10px auto auto;
+.launch-banner, .pet-identity, .launch-tools, .avatar, .launcher main > h3 {
   display: flex;
-  gap: 5px;
-  z-index: 2;
+  align-items: center;
+  gap: var(--space);
 }
+.launch-banner, .launcher main > h3 {justify-content: space-between; padding-block: 16px}
+.pet-identity, .identity {min-width: 0}
+.avatar {flex: 0 0 60px; height: 60px; justify-content: center}
+.avatar .plain {width: 42px; height: 42px}
+.identity h1 {font-size: 20px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden}
+.identity span {font-size: var(--secondary); color: var(--muted)}
+.identity [data-state=tracking-paused] .dot {color: var(--warning)}
+.identity [data-state=error] .dot {color: var(--danger)}
 .launch-tools button {
-  min-height: 31px;
-  width: 31px;
+  min-height: 32px;
+  width: 32px;
   padding: 0;
-  border-radius: 50%;
-  background: #081b2b99;
-  border-color: #ffffff30;
+  color: var(--muted);
+  background: transparent;
+  border: none;
 }
-.frame .launch-tools button:hover:enabled {background: #183643}
-.launch-tools svg {width: 16px}
-.launcher main > h2 {font-size: 20px; margin-block: 0 12px}
-.launcher main > h3 {margin: 18px 0 8px}
 .launcher .composer {
-  padding: 10px 12px;
+  padding: 12px;
   margin: 0;
-  border-radius: 15px;
+  border-radius: var(--radius);
   background: var(--canvas);
 }
 .frame.launcher .composer:focus-within {
   border-color: var(--mint);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mint) 23%,transparent);
+  box-shadow: 0 0 0 2px var(--tint);
 }
 .frame.launcher .composer textarea {
-  font-size: 15px;
-  padding: 2px;
+  font-size: 16px;
+  margin: 0;
+  padding: 0;
   background: transparent;
   border: none;
   outline: none;
   resize: none;
 }
 .composer .icon {width: 34px; min-height: 34px; border-radius: 50%}
-.launcher .chips {margin: 0 0 9px; gap: 7px}
-.launcher .chips button {font-size: 13px; min-height: 40px; padding: 7px 10px}
-.launcher .recent {font-size: 13px; text-align: left}
-.launcher small {font-size: 12px}
+.launcher main > h3 {padding-bottom: var(--space); margin: 0; font-size: 14px}
+.launcher small {font-size: 12px; font-weight: 450}
+.chips {display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); column-gap: var(--space)}
+.chips button, .launcher .recent {
+  background: transparent;
+  border: none;
+  min-height: 38px;
+  font-size: var(--secondary);
+  text-align: left;
+  justify-content: flex-start;
+  padding: var(--space);
+}
+.chips svg:last-child {margin-left: auto; color: var(--muted); width: 14px}
+.chips button:is(:hover,:focus-visible) {background: var(--tint)}
+.sample-note {margin-block: var(--space)}
 .launch-summary, .launch-footer, .quick-safety {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px 10px;
+  gap: var(--space);
   align-items: center;
   border-top: 1px solid var(--edge);
-  padding-top: 10px;
-  margin-top: 16px;
+  padding-block: var(--space);
 }
-.launch-summary button, .launch-footer button {
-  font-size: 13px;
-  padding: 5px 3px;
+.launch-summary button, .launch-footer button, .quick-safety button {
+  font-size: var(--secondary);
+  padding: 6px;
   min-height: 32px;
   border: none;
   background: none;
 }
 .launch-summary > button:last-child, .launch-footer button:last-child {margin-left:auto; color:var(--mint)}
-.launch-summary .launch-counts button {font-size: 12px; color: var(--muted); padding-inline: 6px}
-.launch-counts button + button {margin-left: 4px}
-.quick-safety {margin: 0; border: none; padding-top: 6px}
-.quick-safety .buttons {margin: 0; gap: 6px}
-.quick-safety button {padding: 6px 9px; font-size: 12px; min-height: 34px}
-.frame button:not(.primary):disabled {color: var(--muted); background: transparent; border-style: dashed}
-.launcher :is(.launch-footer, .launch-summary, .quick-safety) svg {width: 16px}
-.launch-footer button:last-child {background:var(--wash); padding: 7px 12px}
-.launch-footer {margin-top: 13px}
+.launch-summary .launch-counts button {font-size: 12px; color: var(--muted)}
+.quick-safety {border: none; padding-top: 0}
+.quick-safety .buttons {margin: 0; gap: var(--space)}
+.quick-safety button {background: var(--tint)}
+.frame button:not(.primary):disabled {color: var(--muted); background: var(--wash)}
+.launcher :is(.launch-footer, .launch-summary, .quick-safety, .launch-tools) svg {width: 16px}
+.launch-footer {background: var(--rail); margin-inline: calc(-1 * var(--inset)); padding-inline: var(--inset)}
+.launch-footer button:last-child {padding-inline: 12px; background: var(--tint)}
 @media (max-width: 510px) {
-  .glade {height: 138px}
-  .glade-pet {width: min(28%,90px)}
-  .identity {bottom: 16%; max-width: 49%}
-  .identity span {padding-inline: 6px; font-size: 12px}
-  .launcher .chips button {padding-inline: 5px; font-size: 12px; gap: 4px}
+  .chips {grid-template-columns: 1fr}
   .launch-summary .launch-counts {order: 1; flex-basis: 100%}
   .launcher .composer small {max-width: 78%}
 }
@@ -1465,7 +1387,6 @@ kbd {font: 12px var(--system); border: 1px solid var(--edge); border-radius: 5px
 .frame .tools .icon {width: 34px}
 .frame .tools .command-key {background: transparent}
 .frame:not(.welcome,.launcher) aside {background: var(--rail)}
-.frame .portrait .hero {max-width: 106px; left: 50%; translate: -50% 0; bottom: 19%}
 .detail .meeting {
   padding: 12px 0 14px;
   margin: 0;
@@ -1483,41 +1404,35 @@ kbd {font: 12px var(--system); border: 1px solid var(--edge); border-radius: 5px
 .timeline time {font-variant-numeric: tabular-nums; font-size: 11px}
 .timeline .milestone {background: color-mix(in srgb, var(--mint) 10%, transparent)}
 .timeline [aria-current] .milestone {background: var(--mint); color: var(--canvas)}
-.results {align-items: start}
-.results > section {box-shadow: var(--shadow)}
-.results .facts h2 {padding-block: 4px 12px; border-bottom: 1px solid var(--edge)}
-.results .facts p {font-size: 14px; line-height: 1.6}
-.results .draft h3 {
-  color: var(--mint);
-  background: color-mix(in srgb,var(--mint) 10%,transparent);
-  border-radius: 9px;
-  font-size: 15px;
-  padding: 9px 12px;
-  margin-bottom: 9px;
+.results .facts h2, .results .draft h3 {
+  min-height: 40px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--edge);
 }
+.results .facts p {font-size: 14px; line-height: 1.6}
+.results .draft h3 {color: var(--mint); font-size: 16px}
 .results .draft p {font-size: 14px; margin: 10px 0}
 .results .draft label {margin-top: 10px}
 .results .draft :is(input,textarea) {font-size: 14px; margin-top: 5px}
 .results .draft .buttons {margin-bottom: 9px}
-.palette .search input {background:var(--canvas); border:1px solid var(--edge)}
 .palette [role=option][aria-selected=true] {background:color-mix(in srgb,var(--mint) 12%,transparent)}
 .frame .empty {border: none; background: none; padding-top: 12vh}
 @media (min-width: 1101px) {
   .frame.detail main {padding-block: 16px 28px}
-  .results {grid-template-columns: 1fr 1fr; gap: 20px}
-  .results > section {padding: 20px 22px}
 }
 .frame.tracking main {width: min(100%, 950px); justify-self: center}
 .daily {gap: 14px; margin: 16px 0; font-size: 14px}
 .daily h2 {margin: 0 0 8px; font-size: 26px}
 .daily p {margin: 0}
 .daily button {font-size: 13px; min-height: 36px}
-.daily .safety-line, .offline-note, .capture-options, .time-summary > * {
-  padding: 15px 18px;
-  background: var(--panel);
-  border: 1px solid var(--edge);
-  border-radius: 14px;
+.daily .safety-line, .capture-options, .offline-note {
+  padding-block: 12px;
+  border: 0;
+  border-bottom: 1px solid var(--edge);
+  min-width: 0;
 }
+.daily .safety-line[data-alert] {border-left: 3px solid currentColor; padding-left: 12px}
+.time-summary > * {padding: 12px 16px; border-left: 2px solid var(--mint)}
 .safety-line, .offline-note, .capture-options {
   display: flex;
   align-items: center;
@@ -1534,7 +1449,7 @@ kbd {font: 12px var(--system); border: 1px solid var(--edge); border-radius: 5px
 .time-summary b {font-size: 18px; font-variant-numeric: tabular-nums}
 .time-summary small {margin: 5px 0}
 .offline-note div {flex: 1 1 200px}
-.launcher .daily {padding: 12px; background: var(--canvas); border-radius: 14px}
+.launcher .daily {margin-top: var(--space)}
 .launcher .daily h2 {font-size: 17px}
 .pet-surface .floating:active {cursor: grabbing}
 .pet-surface .floating:hover .pet {filter: brightness(1.07)}
@@ -1542,25 +1457,13 @@ kbd {font: 12px var(--system); border: 1px solid var(--edge); border-radius: 5px
 .image-pet .badge svg {color: #102733; background: transparent}
 
 @media (min-width: 365px) and (max-width: 710px) {
-  .launcher .chips {grid-template-columns: repeat(2, minmax(0, 1fr))}
-  .launcher .chips svg {width: 15px}
   .frame nav {display: grid; grid-template-columns: repeat(2, minmax(0,1fr))}
   .frame nav button {font-size: 12px; min-height: 34px}
 }
 @media (max-width: 460px) {
-  .launcher .launch-summary {margin-top: 10px; gap: 0}
-  .launcher .launch-counts button {min-height: 27px; padding-block: 2px}
-  .launcher .launch-footer {margin-top: 10px; padding-top: 7px}
-  .launcher main > h3 {margin-top: 10px}
-  .launcher .launch-banner {margin-bottom: 14px}
-  .launcher .glade-pet {width: min(25%,82px)}
-  .launcher .composer small {font-size: 11px}
-  .launcher .composer textarea {font-size: 14px}
   .capture-options select {display: block; margin: 5px 0}
 }
-.safety-line[data-alert=pause] > svg {color: #ffce77}
-.safety-line[data-alert=error] > svg {color: #ff96a3}
-[data-theme=light] .safety-line[data-alert=pause] > svg {color: #87520a}
-[data-theme=light] .safety-line[data-alert=error] > svg {color: #af253d}
+.safety-line[data-alert=pause] > svg {color: var(--warning)}
+.safety-line[data-alert=error] > svg {color: var(--danger)}
 .daily .recap {margin: 0; padding: 10px 16px; background: var(--wash)}
 .daily .recap p {margin-top: 6px}
