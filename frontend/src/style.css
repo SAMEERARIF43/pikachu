@@ -825,11 +825,6 @@ time {
 .floating:focus-visible {
   outline-offset: -4px;
 }
-@keyframes breathe {
-  50% {
-    transform: scale(1.016, 1.026);
-  }
-}
 @keyframes nod {
   50% {
     transform: translateY(-3%) rotate(-4deg);
@@ -859,9 +854,6 @@ time {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .neutral {
-    animation: breathe 4s ease-in-out infinite;
-  }
   .attentive {
     animation: nod 0.6s ease-out;
   }

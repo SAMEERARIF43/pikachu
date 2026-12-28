@@ -1,5 +1,6 @@
 import { useId, type ReactElement } from 'react'
-import { Check, CircleAlert, CircleHelp, Ellipsis, Eye, Loader, Moon, Sprout, Star } from 'lucide-react'
+import type { Job } from '@pikachu/contracts'
+import { Mic, Pause, Brain, Check, CircleAlert, CircleHelp, Ellipsis, Eye, Loader, Moon, Sprout, Star } from 'lucide-react'
 import type { Pet, Starter } from './pack'
 import { Forest } from './Forest'
 
@@ -14,6 +15,9 @@ export const colors = {
   Rose: '#ffa6bd',
 }
 const badges = {
+  listening: Mic,
+  thinking: Brain,
+  'tracking-paused': Pause,
   neutral: Star,
   attentive: Eye,
   working: Loader,
@@ -24,6 +28,33 @@ const badges = {
   sleeping: Moon,
 }
 export type Pose = keyof typeof badges
+export type Signal = 'listening' | 'thinking' | 'tracking-paused' | 'error' | undefined
+const states: Record<Pose, string> = {
+  neutral: 'idle', attentive: 'active', working: 'working', thinking: 'thinking',
+  sleeping: 'sleeping', listening: 'listening', success: 'task-completed',
+  question: 'notification', waiting: 'notification', error: 'error',
+  'tracking-paused': 'tracking-paused',
+}
+
+export function companionPose(
+  jobs: Job['state'][], signal: Signal, launcher: boolean, completed: boolean,
+): Pose {
+  if (signal) return signal
+  if (jobs.includes('failed')) return 'error'
+  if (jobs.includes('needs_input')) return 'question'
+  if (jobs.includes('running')) return 'working'
+  if (jobs.includes('partial')) return 'waiting'
+  if (jobs.length && jobs.every((state) => state === 'paused')) return 'sleeping'
+  if (jobs.length) return 'attentive'
+  if (completed) return 'success'
+  return launcher ? 'attentive' : 'neutral'
+}
+
+export function PlainPet({ pose }: { pose: Pose }) {
+  const Icon = pose === 'neutral' || pose === 'attentive' ? Sprout : badges[pose]
+  return <Icon className="plain" data-state={states[pose]} />
+}
+
 interface Appearance {
   color: string
   pose: Pose
@@ -46,7 +77,7 @@ const shells = {
 }
 function Face({ pose, glasses, screen }: { pose: Pose; glasses: boolean; screen: boolean }) {
   const ink = screen ? '#ccfff6' : '#15252b'
-  const up = pose === 'attentive' || pose === 'question'
+  const up = pose === 'attentive' || pose === 'question' || pose === 'listening'
   const closed = pose === 'sleeping' || pose === 'success'
   const smile = pose === 'success'
   return (
@@ -125,6 +156,9 @@ export const VectorPet: PetRenderer = ({ kind = 'pebble', pose, color, glasses =
   const byte = kind === 'byte'
   const tilt = pose === 'question' ? 9 : pose === 'sleeping' ? -5 : 0
   const mark = {
+    listening: '♪',
+    thinking: '…',
+    'tracking-paused': 'Ⅱ',
     neutral: '',
     attentive: '',
     success: '✦',
@@ -135,7 +169,7 @@ export const VectorPet: PetRenderer = ({ kind = 'pebble', pose, color, glasses =
     sleeping: 'z',
   }[pose]
   return (
-    <svg viewBox="0 0 240 240" className={'pet ' + pose} aria-hidden="true">
+    <svg data-state={states[pose]} viewBox="0 0 240 240" className={'pet ' + pose} aria-hidden="true">
       <defs>
         <radialGradient id={id + 'body'} cx=".38" cy=".33" r=".72">
           <stop stopColor={stone ? '#f3efd1' : 'white'} />
@@ -288,7 +322,7 @@ export function PetView({ pet, ...appearance }: Appearance & { pet: Pet }) {
   if (!('src' in pet)) return <VectorPet {...appearance} kind={pet.id} />
   const Badge = badges[appearance.pose]
   return (
-    <span className={'image-pet ' + appearance.pose} aria-hidden="true">
+    <span data-state={states[appearance.pose]} className={'image-pet ' + appearance.pose} aria-hidden="true">
       <img className="pet" src={pet.src} alt="" draggable="false" />
       <span className="badge" style={{ background: appearance.color }}>
         <Badge />
@@ -305,7 +339,7 @@ export function Scene({
     <div className="scene" aria-hidden="true">
       <Forest />
       {!hidden && (
-        <div className="hero">{plain ? <Sprout className="plain" /> : <PetView {...props} />}</div>
+        <div className="hero">{plain ? <PlainPet pose={props.pose} /> : <PetView {...props} />}</div>
       )}
     </div>
   )

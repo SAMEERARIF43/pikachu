@@ -255,6 +255,10 @@ export class ApiRunner extends SampleRunner {
     this.refresh()
     for (const t of this.tasks) if (t.remote?.error || t.remote?.pending) this.sync(t)
   }
+  // Discover jobs submitted by the local voice worker without replaying pending commands.
+  pollVoiceJobs = () => {
+    if (!this.historyRequest || this.historyRequest.signal.aborted) this.refresh()
+  }
   private refresh() {
     if (this.recoveryBlocked) return
     this.historyRequest?.abort()
@@ -286,6 +290,9 @@ export class ApiRunner extends SampleRunner {
           this.historyError = describe(e)
           this.notify()
         }
+      })
+      .finally(() => {
+        if (this.historyRequest === c) delete this.historyRequest
       })
   }
   override submit(sample: Sample, key: string, live = this.live) {

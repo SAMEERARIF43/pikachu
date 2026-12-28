@@ -1,11 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { Connection } from './api'
+import { ApiError, type Connection } from './api'
+import type { Signal } from './Pet'
+import { useVoice } from './voice'
 import { ActivityClient, control, type Controls, type Changes } from './activity'
 
 type HistoryData = Awaited<ReturnType<ActivityClient['historyData']>>
-type Props = { connection: Connection | null; visible?: boolean; compact?: boolean }
+type Props = {
+  connection: Connection | null
+  visible?: boolean
+  compact?: boolean
+  onSignal?: (signal: Signal) => void
+  onMicRisk?: (active: boolean) => void
+}
 
-export function ActivityPanel({ connection, visible = true, compact = false }: Props) {
+export function ActivityPanel({ connection, visible = true, compact = false, onSignal, onMicRisk }: Props) {
   const api = useMemo(() => connection && new ActivityClient(connection), [connection])
   const [settings, setSettings] = useState<Controls>()
   const [history, setHistory] = useState<HistoryData>()
@@ -21,7 +29,16 @@ export function ActivityPanel({ connection, visible = true, compact = false }: P
   const mounted = useRef(false)
   const read = useRef(0)
 
+  const [duplicate, setDuplicate] = useState(false)
+  const voice = useVoice(connection, visible)
+  const signal = voice.signal ?? (retry ? 'error'
+    : (settings?.paused && voice.confirmedQuiet) || settings?.blocked ? 'tracking-paused'
+    : error ? 'error' : undefined)
+  useEffect(() => { onSignal?.(signal) }, [signal, onSignal])
+  useEffect(() => { onMicRisk?.(voice.mustStop) }, [voice.mustStop, onMicRisk])
+
   function suspend() {
+    setDuplicate(false)
     samples.current?.abort()
     samples.current = null
     setRunning(false)
@@ -36,26 +53,51 @@ export function ActivityPanel({ connection, visible = true, compact = false }: P
     async function tick() {
       if (controller.signal.aborted) return
       try {
-        await client.sample(generation, controller.signal)
-        if (!controller.signal.aborted) setTimeout(tick, 1000)
-      } catch {
+        const result = await client.sample(generation, controller.signal)
         if (controller.signal.aborted) return
+        if (typeof result === 'object') {
+          read.current++
+          void suspend().catch(() => {})
+          setSettings(result.state)
+          setError(result.blocked
+            ? 'Capture suspended. Policy or consent changed.'
+            : 'Interval rejected. Capture suspended. Review consent before restarting.')
+          return
+        }
+        setDuplicate(result === 'duplicate')
+        setTimeout(tick, 1000)
+      } catch (err) {
+        if (controller.signal.aborted) return
+        const id = ++read.current
         void suspend().catch(() => {})
-        setError('Capture suspended. Check the local API and refresh before restarting.')
+        const reason = err instanceof ApiError
+          ? 'Activity request rejected (' + err.status + ').'
+          : 'Interval unconfirmed.'
+        setError(reason + ' Capture suspended. Checking consent…')
+        try {
+          const fresh = await client.controls()
+          if (id !== read.current) return
+          setSettings(fresh)
+          setError(reason + ' Capture suspended. Review consent before restarting.')
+        } catch {
+          if (id !== read.current) return
+          setSettings(undefined)
+          setError(reason + ' Capture suspended. Consent unavailable. Refresh to retry.')
+        }
       }
     }
     void tick()
   }
 
   async function refresh() {
-    if (!api || locked.current) return
+    if (!api || locked.current || retry) return
     const id = ++read.current
     setError('')
     setHistory(undefined)
     try {
       const state = await api.controls()
       if (id !== read.current) return
-      if (samples.current && settings?.generation !== state.generation) await suspend()
+      if (samples.current && (state.blocked || state.paused || !state.enabled || settings?.generation !== state.generation)) await suspend()
       if (id !== read.current) return
       setSettings(state)
       const data = await api.historyData()
@@ -90,21 +132,41 @@ export function ActivityPanel({ connection, visible = true, compact = false }: P
     const pause = change !== 'delete' && change.paused === true
     setBusy(pause ? 'Pause pending confirmation' : 'Waiting for confirmation…')
     try {
-      await suspend()
-      if (!mounted.current) return
-      if (change === 'delete') {
+      const reset = suspend()
+      if (change !== 'delete' && change.paused) {
+        // Dispatch independently. An IPC failure must never prevent a server pause or mute.
+        const [native, mute, server] = await Promise.allSettled([
+          reset,
+          voice.send('mute'),
+          api.controls(change, settings?.generation),
+        ])
+        if (native.status === 'rejected' || server.status === 'rejected' ||
+            mute.status === 'rejected' || !mute.value) throw Error('Pause unconfirmed')
+        setSettings(server.value)
+      } else if (change === 'delete') {
+        await reset
+        const latest = await api.controls()
+        if (!mounted.current) return
+        // DELETE resets shared consent. Never knowingly clear an existing pause.
+        if (latest.paused || settings?.paused) {
+          setSettings(latest)
+          setError('Deletion blocked. The local API cannot preserve Privacy Pause during deletion.')
+          return
+        }
         await api.erase()
         setApps('')
         setProject('')
-        setHistory({ intervals: [], recaps: [] })
+        setHistory({ intervals: [], recaps: [], summaries: [] })
         setSettings(undefined)
         setSettings(await api.controls())
       } else {
+        await reset
+        if (!mounted.current) return
         const next = await api.controls(change, settings?.generation)
         if (!mounted.current) return
         setSettings(next)
         setProject(next.labels && !next.paused ? selected : '')
-        if (next.enabled && !next.paused && next.generation) {
+        if (!next.blocked && next.enabled && !next.paused && next.generation) {
           const supported = await control(next.generation, next.labels, selected, apps)
           if (!mounted.current) return
           if (supported) start(api, next.generation)
@@ -120,7 +182,10 @@ export function ActivityPanel({ connection, visible = true, compact = false }: P
             if (id === read.current) setHistory(data)
           })
           .catch(() => {
-            if (id === read.current) setError('History unavailable. Refresh to retry.')
+            if (id === read.current) {
+              void suspend().catch(() => {})
+              setError('History unavailable. Capture suspended. Refresh to retry.')
+            }
           })
       }
     } catch {
@@ -136,7 +201,7 @@ export function ActivityPanel({ connection, visible = true, compact = false }: P
     }
   }
 
-  if (!visible && !running && !retry && !busy && !error) return null
+  if (!visible && !voice.mustStop && !running && !retry && !busy && !error) return null
   const active = settings?.enabled && !settings.paused
   const end = Math.floor(Date.now() / 60000) * 60
   return (
@@ -146,20 +211,32 @@ export function ActivityPanel({ connection, visible = true, compact = false }: P
         <p>Activity unavailable in Local sample. Choose an API runner in Settings.</p>
       ) : (
         <>
+          <div role="status">{voice.message}</div>
+          {voice.canMute && (
+            <button disabled={voice.pending === 'mute'} onClick={() => void voice.send('mute')}>
+              Mute Microphone
+            </button>
+          )}
+          {visible && voice.canEnable && settings && !settings.paused && !busy && !retry && (
+            <button onClick={() => void voice.send('enable')}>Enable voice</button>
+          )}
+          {visible && (voice.active || voice.muted) && !voice.pending && (
+            <button onClick={() => void voice.send('disable')}>Disable voice</button>
+          )}
           <div role="status">
             {busy ||
               error ||
               (running
-                ? 'Watcher on · uncertain contexts skipped'
+                ? duplicate ? 'Watcher on · interval already recorded' : 'Watcher on · uncertain contexts skipped'
                 : settings?.paused
-                  ? 'Privacy Pause confirmed'
-                  : 'Local capture off')}
+                  ? voice.confirmedQuiet ? 'Privacy Pause confirmed' : 'Activity paused. Microphone stop unconfirmed.'
+                  : settings?.blocked ? 'Capture disabled by local policy' : 'Local capture off')}
           </div>
           <fieldset disabled={!!busy}>
             {retry ? (
               <button onClick={() => update({ paused: true })}>Retry pause</button>
             ) : (
-              active && <button onClick={() => update({ paused: true })}>Privacy Pause</button>
+              (active || ((visible || voice.mustStop) && !settings?.paused)) && <button onClick={() => update({ paused: true })}>Privacy Pause</button>
             )}
             {visible && !retry && (
               <>
@@ -185,9 +262,12 @@ export function ActivityPanel({ connection, visible = true, compact = false }: P
                         </select>
                       </label>
                     )}
-                    {!running && (
+                    {!settings.enabled && settings.paused && (
+                      <button onClick={() => update({ paused: false })}>End Privacy Pause</button>
+                    )}
+                    {!running && (settings.enabled || !settings.paused) && (
                       <button
-                        disabled={!apps}
+                        disabled={!apps || (settings.blocked && settings.enabled && !settings.paused)}
                         onClick={() => update({ enabled: true, paused: false })}
                       >
                         {!settings.enabled
@@ -245,6 +325,13 @@ export function ActivityPanel({ connection, visible = true, compact = false }: P
             ) : (
               <>
                 {([12, 24] as const).map((hours) => {
+                  const summary = history.summaries[hours === 12 ? 0 : 1]
+                  if (summary) return (
+                    <p key={hours}>
+                      {hours}h · {summary.active} min active · {summary.idle} min AFK
+                      {summary.categories.length ? ' · ' + summary.categories.join(', ') : ''}
+                    </p>
+                  )
                   const rows = history.intervals.filter(
                     (i) => i.start >= end - hours * 3600 && i.start < end,
                   )

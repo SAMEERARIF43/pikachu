@@ -18,6 +18,8 @@ const connection = { base: 'http://127.0.0.1:8000', token: 'fixture', scope: 'te
 const settings = { enabled: true, paused: false, labels: false, generation: 'a'.repeat(32) }
 function serve(change: (request: RequestInit) => Promise<Response>) {
   const api = vi.fn(async (url: string, request: RequestInit) => {
+    if (url.endsWith('/voice/mute')) return Response.json({ state: 'muted', available: true })
+    if (url.endsWith('/voice')) return Response.json({ state: 'off', available: true })
     if (request.method !== 'GET') return change(request)
     if (url.endsWith('/intervals'))
       return Response.json([
@@ -103,7 +105,9 @@ it('suspends first, blocks duplicate pauses and stays suspended through failure 
 it('discards a native minute returned after local suspension and checks the revision before posting', async () => {
   const { ActivityClient } = await import('./activity')
   const api = new ActivityClient(connection)
-  const fetcher = vi.fn(async () => Response.json(settings))
+  const fetcher = vi.fn(async (_url: string, req: RequestInit) =>
+    Response.json(req.method === 'POST' ? { recorded: true } : settings),
+  )
   vi.stubGlobal('fetch', fetcher)
   const controller = new AbortController()
   const result = [settings.generation, 120, false, 'editor', 'Pebble']
@@ -175,4 +179,195 @@ it('rejects an unexpected native label before any interval leaves the workspace'
   vi.mocked(invoke).mockResolvedValueOnce([settings.generation, 120, false, 'editor', 'untrusted'])
   await expect(api.sample(settings.generation, new AbortController().signal)).rejects.toThrow()
   expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+async function startWatcher(ack: unknown, retained: string | null = null) {
+  let current = { ...settings }
+  const fetcher = vi.fn(async (url: string, req: RequestInit) => {
+    if (req.method === 'PATCH') current = { ...settings, generation: 'b'.repeat(32) }
+    if (req.method === 'POST') {
+      if (typeof ack === 'number') {
+        current = { ...settings, paused: true, generation: 'c'.repeat(32) }
+        return Response.json({}, { status: ack })
+      }
+      return Response.json(ack)
+    }
+    if (url.endsWith('/intervals') && retained)
+      return Response.json([{ start: 120, kind: retained, label: null }])
+    if (url.endsWith('/voice')) return Response.json({ state: 'off', available: false })
+    return Response.json(url.endsWith('/activity') ? current : [])
+  })
+  vi.stubGlobal('fetch', fetcher)
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === 'watch_sample' ? [current.generation, 120, false, 'editor', null] : true,
+  )
+  render(<ActivityPanel connection={connection} />)
+  fireEvent.change(await screen.findByLabelText('Allowed apps'), { target: { value: 'paint' } })
+  fireEvent.click(screen.getByText('Start local watcher'))
+  return fetcher
+}
+
+it('suspends on a rejected interval with a mismatched retained minute and never reposts', async () => {
+  const fetcher = await startWatcher({ recorded: false }, 'afk')
+  await screen.findByText(/Interval rejected/)
+  expect(screen.queryByText(/Watcher on/)).toBeNull()
+  expect(invoke).toHaveBeenLastCalledWith('watch_control', { generation: null, labels: false })
+  expect(fetcher.mock.calls.filter(([, req]) => req.method === 'POST')).toHaveLength(1)
+})
+
+it('keeps watching for an exact confirmed duplicate', async () => {
+  await startWatcher({ recorded: false }, 'editor')
+  await screen.findByText(/Watcher on · interval already recorded/)
+})
+
+it('stops on a malformed acknowledgement', async () => {
+  await startWatcher({ recorded: 'true' })
+  await screen.findByText(/Interval unconfirmed/)
+  expect(invoke).toHaveBeenLastCalledWith('watch_control', { generation: null, labels: false })
+})
+
+it.each([403, 503])('refreshes consent after HTTP %i without sampling again', async (code) => {
+  await startWatcher(code)
+  await screen.findByText(/Activity request rejected/)
+  await screen.findByText('Resume tracking')
+  expect(invoke).toHaveBeenLastCalledWith('watch_control', { generation: null, labels: false })
+})
+
+it.each([{ capture_allowed: false }, { kill_switch: true }, { capture_disabled: true }])(
+  'checks effective policy before polling native capture %o', async (flag) => {
+    const { ActivityClient } = await import('./activity')
+    const fetcher = vi.fn(async () => Response.json({ ...settings, ...flag }))
+    vi.stubGlobal('fetch', fetcher)
+    await expect(new ActivityClient(connection).sample(settings.generation, new AbortController().signal))
+      .resolves.toMatchObject({ blocked: true })
+    expect(invoke).not.toHaveBeenCalledWith('watch_sample', expect.anything())
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  },
+)
+
+it('blocks deletion when another client paused after the panel opened', async () => {
+  let paused = false
+  const fetcher = vi.fn(async (url: string, _req: RequestInit) =>
+    Response.json(url.endsWith('/activity') ? { ...settings, paused } : []),
+  )
+  vi.stubGlobal('fetch', fetcher)
+  render(<ActivityPanel connection={connection} />)
+  fireEvent.click(await screen.findByText('Delete activity history'))
+  paused = true
+  fireEvent.click(screen.getByText('Confirm deletion'))
+  await screen.findByText(/Deletion blocked/)
+  expect(fetcher.mock.calls.every(([, req]) => req.method === 'GET')).toBe(true)
+})
+
+it('requests server pause even if the native reset fails', async () => {
+  const patch = vi.fn(async () =>
+    Response.json({ ...settings, paused: true, generation: 'c'.repeat(32) }),
+  )
+  serve(patch)
+  vi.mocked(invoke).mockRejectedValueOnce(Error('IPC unavailable'))
+  fireEvent.click(await screen.findByText('Privacy Pause'))
+  await screen.findByText('Retry pause')
+  expect(patch).toHaveBeenCalledTimes(1)
+  expect(screen.queryByText('Privacy Pause confirmed')).toBeNull()
+})
+
+function voiceFixture(available = true) {
+  let state = 'off'
+  const onSignal = vi.fn()
+  const onMicRisk = vi.fn()
+  const fetcher = vi.fn(async (url: string, req: RequestInit) => {
+    if (url.endsWith('/voice/enable')) state = 'listening'
+    if (url.endsWith('/voice/mute')) state = 'muted'
+    if (url.includes('/voice')) return Response.json({ state, available })
+    if (url.endsWith('/activity')) return Response.json(
+      req.method === 'PATCH' ? { ...settings, paused: true, generation: 'd'.repeat(32) } : settings,
+    )
+    if (url.endsWith('/api/activity/12h-summary')) return Response.json({
+      window_hours: 12, total_active_seconds: 120, total_idle_seconds: 60,
+      category_usage: [{ category: 'editor', seconds: 120 }],
+    })
+    return Response.json([])
+  })
+  vi.stubGlobal('fetch', fetcher)
+  render(<ActivityPanel connection={connection} onSignal={onSignal} onMicRisk={onMicRisk} compact />)
+  return { fetcher, onSignal, onMicRisk, process: () => { state = 'processing' } }
+}
+
+it('shows confirmed listening and processing, then mutes without sending audio', async () => {
+  const { fetcher, onSignal, onMicRisk, process } = voiceFixture()
+  await screen.findByText('Voice off')
+  expect(fetcher.mock.calls.every(([, req]) => req.method === 'GET')).toBe(true)
+  fireEvent.click(await screen.findByText('Enable voice'))
+  await screen.findByText('Listening')
+  expect(onSignal).toHaveBeenCalledWith('listening')
+  expect(onMicRisk).toHaveBeenLastCalledWith(true)
+  process()
+  await screen.findByText('Processing', {}, { timeout: 3000 })
+  expect(onSignal).toHaveBeenCalledWith('thinking')
+  fireEvent.click(screen.getByText('Mute Microphone'))
+  expect(fetcher).toHaveBeenCalledWith(
+    connection.base + '/v1/voice/mute', expect.objectContaining({ method: 'POST' }),
+  )
+  expect(fetcher.mock.calls.at(-1)?.[1]).not.toHaveProperty('body')
+  await screen.findByText('Microphone muted')
+  expect(onMicRisk).toHaveBeenLastCalledWith(false)
+})
+
+it('mutes immediately with Privacy Pause and presents typed category summaries', async () => {
+  const { fetcher, onSignal } = voiceFixture()
+  await screen.findByText(/editor 2 min/)
+  fireEvent.click(await screen.findByText('Enable voice'))
+  await screen.findByText('Listening')
+  fireEvent.click(screen.getByText('Privacy Pause'))
+  expect(fetcher.mock.calls.some(([url]) => url.endsWith('/voice/mute'))).toBe(true)
+  await screen.findByText('Privacy Pause confirmed')
+  expect(onSignal).toHaveBeenCalledWith('tracking-paused')
+  expect(screen.queryByText('Enable voice')).toBeNull()
+})
+
+it('does not enable voice when local models are unavailable', async () => {
+  voiceFixture(false)
+  await screen.findByText(/Offline voice models unavailable/)
+  expect(screen.queryByText('Enable voice')).toBeNull()
+})
+
+it('keeps mute visible after a failed stop without claiming Privacy Pause', async () => {
+  let muted = false
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('/voice/mute')) muted = true
+    if (url.includes('/voice'))
+      return Response.json({ available: true, state: muted ? 'stop_unconfirmed' : 'processing' })
+    return Response.json(url.endsWith('/activity') ? { ...settings, paused: true } : [])
+  }))
+  const { rerender } = render(<ActivityPanel connection={connection} />)
+  await screen.findByText('Processing')
+  expect(screen.queryByText('Privacy Pause confirmed')).toBeNull()
+  fireEvent.click(screen.getByText('Mute Microphone'))
+  await screen.findByText(/Mute unconfirmed/)
+  rerender(<ActivityPanel connection={connection} visible={false} />)
+  expect(screen.getByText('Mute Microphone')).toBeEnabled()
+  expect(screen.queryByText('Privacy Pause confirmed')).toBeNull()
+})
+
+it('lets mute preempt startup and ignores a late listening response', async () => {
+  let finish!: (response: Response) => void
+  const startup = new Promise<Response>((resolve) => { finish = resolve })
+  const fetcher = vi.fn(async (url: string) => {
+    if (url.endsWith('/voice/enable')) return startup
+    if (url.endsWith('/voice/mute')) return Response.json({ state: 'muted', available: true })
+    if (url.endsWith('/voice')) return Response.json({ state: 'off', available: true })
+    return Response.json(url.endsWith('/activity') ? settings : [])
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const onSignal = vi.fn()
+  const { rerender } = render(<ActivityPanel connection={connection} visible={false} />)
+  expect(fetcher).not.toHaveBeenCalled()
+  rerender(<ActivityPanel connection={connection} onSignal={onSignal} />)
+  fireEvent.click(await screen.findByText('Enable voice'))
+  fireEvent.click(screen.getByText('Mute Microphone'))
+  await screen.findByText('Microphone muted')
+  finish(Response.json({ state: 'listening', available: true }))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(onSignal).not.toHaveBeenCalledWith('listening')
+  expect(screen.getByText('Microphone muted')).toBeVisible()
 })

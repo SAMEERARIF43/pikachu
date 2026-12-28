@@ -6,8 +6,9 @@ export type Controls = {
   paused: boolean
   labels: boolean
   generation: string | null
+  blocked: boolean
 }
-export type Changes = Partial<Omit<Controls, 'generation'>>
+export type Changes = Partial<Pick<Controls, 'enabled' | 'paused' | 'labels'>>
 type Interval = { kind: string; start: number; label: string | null }
 type Recap = { day: string; active_minutes: number; afk_minutes: number; suggestion: string }
 type Observation = [string, number, boolean, 'editor' | 'browser' | 'terminal', string | null]
@@ -38,9 +39,45 @@ export class ActivityClient extends Client {
       (changes && generation === value.generation)
     )
       throw Error('Unconfirmed activity settings')
-    return value
+    // Older servers omit effective policy. Unknown values for a supplied flag deny capture.
+    const blocked =
+      ['capture_disabled', 'effective_capture_disabled', 'kill_switch', 'kill_switch_active'].some(
+        (key) => key in value && value[key] !== false,
+      ) ||
+      ['capture_allowed', 'capture_enabled', 'effective_capture_enabled', 'effective_enabled'].some(
+        (key) => key in value && value[key] !== true,
+      )
+    return { ...value, blocked }
   }
+
+  private async summary(hours: 12 | 24) {
+    const response = await this.request('activity/' + hours + 'h-summary', AbortSignal.timeout(2000))
+    const data = await response.json()
+    const minutes = (n: number) => Number.isSafeInteger(n) && n >= 0 && n % 60 === 0
+    if (
+      data.window_hours !== hours ||
+      !minutes(data.total_active_seconds) ||
+      !minutes(data.total_idle_seconds) ||
+      data.total_active_seconds + data.total_idle_seconds > hours * 3600 ||
+      !Array.isArray(data.category_usage)
+    ) return
+    const usage = new Map<string, number>()
+    for (const { category, seconds } of data.category_usage) {
+      if (!['editor', 'terminal', 'browser'].includes(category) || usage.has(category) || !minutes(seconds)) return
+      usage.set(category, seconds)
+    }
+    if ([...usage.values()].reduce((a, b) => a + b, 0) !== data.total_active_seconds) return
+    return {
+      active: data.total_active_seconds / 60,
+      idle: data.total_idle_seconds / 60,
+      categories: [...usage].map(([name, seconds]) => name + ' ' + seconds / 60 + ' min'),
+    }
+  }
+
   async historyData() {
+    const summaries = Promise.all(
+      ([12, 24] as const).map((hours) => this.summary(hours).catch(() => undefined)),
+    )
     const [intervals, recaps] = await Promise.all(
       ['intervals', 'recaps'].map(async (path) =>
         (await this.request('activity/' + path, AbortSignal.timeout(5000))).json(),
@@ -64,7 +101,7 @@ export class ActivityClient extends Client {
       )
     )
       throw Error('Invalid activity history')
-    return { intervals: intervals as Interval[], recaps: recaps as Recap[] }
+    return { intervals: intervals as Interval[], recaps: recaps as Recap[], summaries: await summaries }
   }
   async erase() {
     const response = await this.request(
@@ -80,8 +117,8 @@ export class ActivityClient extends Client {
     const signal = AbortSignal.any([cancel, AbortSignal.timeout(4000)])
     const current = await this.controls(undefined, undefined, signal)
     signal.throwIfAborted()
-    if (!current.enabled || current.paused || current.generation !== generation)
-      throw Error('Consent changed')
+    if (current.blocked || !current.enabled || current.paused || current.generation !== generation)
+      return { blocked: true, state: current }
     const observation = await invoke<Observation | null>('watch_sample', { generation })
     signal.throwIfAborted()
     if (observation === null) return
@@ -101,7 +138,7 @@ export class ActivityClient extends Client {
       )
     )
       throw Error('Unsafe observation')
-    await this.request('activity/intervals', signal, {
+    const response = await this.request('activity/intervals', signal, {
       generation,
       start,
       afk,
@@ -116,6 +153,24 @@ export class ActivityClient extends Client {
           : { project: label }
         : {}),
     })
+    const ack = await response.json()
+    signal.throwIfAborted()
+    if (typeof ack?.recorded !== 'boolean') throw Error('Invalid interval acknowledgement')
+    if (ack.recorded) return 'recorded' as const
+
+    // Polling stays suspended during reconciliation. Never retry an uncertain write.
+    const state = await this.controls(undefined, undefined, signal)
+    signal.throwIfAborted()
+    if (!state.blocked && state.enabled && !state.paused &&
+        state.generation === generation && state.labels === current.labels) {
+      const rows = await (await this.request('activity/intervals', signal)).json()
+      signal.throwIfAborted()
+      const expected = current.labels && !afk ? label : null
+      if (Array.isArray(rows) && rows.some((row) =>
+        row?.start === start && row.kind === (afk ? 'afk' : context) && row.label === expected,
+      )) return 'duplicate' as const
+    }
+    return { blocked: false, state }
   }
 }
 

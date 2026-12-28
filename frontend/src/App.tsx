@@ -35,7 +35,7 @@ import { MemoryPanel } from './Memory'
 import { HistoryActions } from './History'
 import { ApiRunner } from './apiRunner'
 import { RunnerSettings, readConfig } from './RunnerSettings'
-import { Scene, pack, pebble, type Pose } from './Pet'
+import { Scene, pack, pebble, companionPose, type Signal } from './Pet'
 import { Gallery } from './Gallery'
 import { readLibrary } from './importPet'
 import { readPrefs, useDesktop, type Preferences } from './desktop'
@@ -206,22 +206,22 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
   }, [revision, selected, page, back, all])
   const active = all.filter((t) => group(t) === 'Active')
   const attention = all.filter((t) => group(t) === 'Needs attention')
-  function currentPose(): Pose {
-    if (attention.some((t) => t.job.state === 'needs_input')) return 'question'
-    if (
-      attention.some(
-        (t) => t.job.state === 'failed' || (unverifiedCompletion(t) && t.remote?.error),
-      )
-    )
-      return 'error'
-    if (active.some((t) => t.job.state === 'running')) return 'working'
-    if (active.some((t) => t.job.state === 'sending')) return 'attentive'
-    if (active.length || attention.length) return 'waiting'
-    if (celebrate) return 'success'
-    if (page === 'launcher') return 'attentive'
-    return page === 'activity' && !all.length ? 'sleeping' : 'neutral'
-  }
-  const pose = currentPose()
+  const [micRisk, setMicRisk] = useState(false)
+  const [signal, setSignal] = useState<Signal>()
+  const pose = companionPose(
+    [...active, ...attention].map((t) =>
+      unverifiedCompletion(t) ? (t.remote?.error ? 'failed' : 'queued') : t.job.state,
+    ),
+    remote ? signal : undefined,
+    page === 'launcher',
+    celebrate,
+  )
+  // Voice jobs are submitted by the backend, without a desktop POST receipt.
+  useEffect(() => {
+    if (!remote || !micRisk) return
+    const timer = setInterval(remote.pollVoiceJobs, 5000)
+    return () => clearInterval(timer)
+  }, [remote, micRisk])
   function settings() {
     show('Appearance')
     announce('')
@@ -309,13 +309,19 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
     })
     return () => cancelAnimationFrame(frame)
   }, [page, selected])
-  const done = all.filter((t) => t.job.state === 'completed' && !unverifiedCompletion(t)).length
+  const observed = useRef(new Set<Task>())
   useEffect(() => {
-    if (!done) return
-    cheer(true)
+    for (const task of all) {
+      if (task.job.state !== 'completed') observed.current.add(task)
+      else if (!unverifiedCompletion(task) && observed.current.delete(task)) cheer(true)
+    }
+    for (const task of observed.current) if (!all.includes(task)) observed.current.delete(task)
+  }, [revision, all])
+  useEffect(() => {
+    if (!celebrate) return
     const timer = setTimeout(() => cheer(false), 1350)
     return () => clearTimeout(timer)
-  }, [done])
+  }, [celebrate])
 
   const tabIcons = { Active: Inbox, History, 'Needs attention': CircleAlert }
   const name = prefs.name.trim() || pet.name
@@ -583,7 +589,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
               Tracking controls
             </button>
           )}
-          <ActivityPanel key={config.scope} connection={remote ? config : null}
+          <ActivityPanel onMicRisk={setMicRisk} onSignal={setSignal} key={config.scope} connection={remote ? config : null}
             visible={page === 'tracking' || (page === 'launcher' && compactTracking)}
             compact={page === 'launcher'} />
           {page === 'settings' && (
@@ -599,7 +605,10 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                   </button>
                 ))}
               </div>
-              {panel !== 'Diagnostics' && (
+              {panel !== 'Diagnostics' && micRisk && (
+                <p>Confirm microphone mute before switching runners.</p>
+              )}
+              {panel !== 'Diagnostics' && !micRisk && (
                 <RunnerSettings
                   config={config}
                   apply={(next) => {
