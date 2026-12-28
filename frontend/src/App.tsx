@@ -2,6 +2,9 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternal
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import {
   PanelLeft,
+  EyeOff,
+  Eye,
+  PanelsTopLeft,
   Sun,
   Moon,
   Search,
@@ -35,7 +38,7 @@ import { MemoryPanel } from './Memory'
 import { HistoryActions } from './History'
 import { ApiRunner } from './apiRunner'
 import { RunnerSettings, readConfig } from './RunnerSettings'
-import { Scene, pack, pebble, companionPose, type Signal } from './Pet'
+import { Glade, Scene, pack, pebble, companionPose, type Signal } from './Pet'
 import { Gallery } from './Gallery'
 import { readLibrary } from './importPet'
 import { readPrefs, useDesktop, type Preferences } from './desktop'
@@ -76,14 +79,12 @@ function Launcher({
   run,
   recent,
   view,
-  dismiss,
   blocked,
   live,
 }: {
   run: (sample: Sample) => void
   recent: Task[]
   view: (t: Task) => void
-  dismiss: () => void
   blocked: boolean
   live: boolean
 }) {
@@ -100,24 +101,18 @@ function Launcher({
   }
   return (
     <>
-      <div className="row">
-        <h1>{live ? 'Google Workspace' : 'Run a sample'}</h1>
-        <button className="icon" aria-label="Dismiss launcher" onClick={dismiss}>
-          <X />
-        </button>
-      </div>
       {live ? (
-        <button className="primary" disabled={blocked} onClick={() => run('standard')}>
+        <button className="prepare primary" disabled={blocked} onClick={() => run('standard')}>
           Prepare next Google meeting
         </button>
       ) : (
         <>
-          <p>Try a fictional meeting request. Everything runs locally.</p>
+          <h2>What can I help with?</h2>
           <div className="composer">
             <textarea
               aria-label="Sample request"
               autoFocus
-              rows={3}
+              rows={2}
               disabled={blocked}
               value={query}
               onChange={(e) => change(e.target.value)}
@@ -131,7 +126,7 @@ function Launcher({
             />
             <div className="row">
               <small>
-                Enter to run <CornerDownLeft /> · Shift + Enter for a new line
+                <CornerDownLeft /> Run sample · Shift + Enter for a new line
               </small>
               <button
                 className="primary icon"
@@ -155,7 +150,7 @@ function Launcher({
               )
             })}
           </div>
-          <small>Requests match these four examples only. Other text runs the meeting brief.</small>
+          <small>These four samples use fictional data. Other text opens the meeting brief.</small>
         </>
       )}
       {recent.length > 0 && (
@@ -237,7 +232,13 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
     if (page !== 'launcher') {
       remember(page)
       go('launcher')
-    } else heading.current?.querySelector('textarea')?.focus()
+    } else focusLauncher()
+  }
+  function focusLauncher() {
+    const main = heading.current
+    const target = main?.querySelector<HTMLElement>('.composer textarea:enabled, .prepare:enabled')
+    const destination = target ?? main
+    destination?.focus({ preventScroll: true })
   }
   function dismiss() {
     if (page === 'settings') go(back)
@@ -296,7 +297,10 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
   }, [revision, page, selected, runner])
   useEffect(() => {
     // Avoid a forced layout on the submission path. Keep launcher autofocus intact.
-    if (page === 'launcher') return
+    if (page === 'launcher') {
+      if (remote?.live || remote?.recoveryBlocked) focusLauncher()
+      return
+    }
     heading.current?.closest('.frame')?.scrollTo?.(0, 0)
     if (page !== 'detail') {
       heading.current?.focus({ preventScroll: true })
@@ -395,7 +399,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
       <a className="skip-main" href="#workspace">
         Skip to workspace
       </a>
-      <header>
+      {page !== 'launcher' && <header>
         <div className="brand">
           {!welcome && (
             <button
@@ -449,9 +453,9 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
             <Settings2 />
           </button>
         </div>
-      </header>
+      </header>}
       <div className="layout">
-        <aside hidden={collapsed && !welcome}>
+        <aside hidden={page === 'launcher' || (collapsed && !welcome)}>
           {welcome ? (
             <Scene pet={pet} pose={pose} {...prefs} />
           ) : (
@@ -469,7 +473,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                 <h2>{name}</h2>
                 <small>
                   <span className="dot" />
-                  {remote?.live ? 'Live Google Workspace' : remote ? 'Synthetic API' : 'Local only'}
+                  {remote?.live ? 'Live Google Workspace' : remote ? 'Sample workspace' : 'Local only'}
                 </small>
               </div>
               <nav aria-label="Activity panel">
@@ -510,6 +514,18 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
           )}
         </aside>
         <main id="workspace" ref={heading} tabIndex={-1}>
+          {page === 'launcher' && (
+            <div className="launch-banner">
+              <Glade {...prefs} name={name} pose={pose} pet={pet} />
+              <div className="launch-tools">
+                <button aria-label={themeLabel} title={themeLabel} onClick={toggleTheme}>
+                  {prefs.light ? <Moon /> : <Sun />}
+                </button>
+                <button aria-label="Settings" title="Settings" onClick={settings}><Settings2 /></button>
+                <button aria-label="Dismiss launcher" title="Close (Esc)" onClick={dismiss}><X /></button>
+              </div>
+            </div>
+          )}
           {remote?.historyError && (
             <p className="network-status" role="alert">
               {remote.historyError}{' '}
@@ -540,7 +556,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                 Meet <span>{name}</span>
               </h1>
               <p>
-                Your desktop companion for meeting prep. Try a fictional brief, right on your Mac.
+                Try a fictional meeting brief and a private draft on this device.
               </p>
               {gallery}
               {patchToggle('Plain icon', 'plain')}
@@ -575,23 +591,44 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
             </>
           )}
           {page === 'launcher' && (
-            <Launcher
-              run={start}
-              recent={all}
-              view={view}
-              dismiss={dismiss}
-              blocked={!!remote?.recoveryBlocked}
-              live={!!remote?.live}
-            />
-          )}
-          {page === 'launcher' && (
-            <button aria-expanded={compactTracking} onClick={() => expandTracking(!compactTracking)}>
-              Tracking controls
-            </button>
+            <>
+              <Launcher
+                run={start}
+                recent={[...attention, ...active, ...all.filter((t) => group(t) === 'History')]}
+                view={view}
+                blocked={!!remote?.recoveryBlocked}
+                live={!!remote?.live}
+              />
+              <div className="launch-summary">
+                <button aria-label="Daily activity" onClick={() => go('tracking')}>
+                  <History />Daily activity
+                </button>
+                <div className="launch-counts">
+                  <button onClick={() => activity('Active')}>{active.length} active</button>
+                  <button onClick={() => activity('Needs attention')}>{attention.length} to review</button>
+                </div>
+                <button aria-expanded={compactTracking} onClick={() => expandTracking(!compactTracking)}>
+                  Tracking controls
+                </button>
+              </div>
+            </>
           )}
           <ActivityPanel onMicRisk={setMicRisk} onSignal={setSignal} key={config.scope} connection={remote ? config : null}
             visible={page === 'tracking' || (page === 'launcher' && compactTracking)}
             compact={page === 'launcher'} />
+          {page === 'launcher' && (
+            <div className="launch-footer">
+              <button onClick={() => patch({ hidden: !prefs.hidden })}>
+                {prefs.hidden ? <Eye /> : <EyeOff />}{prefs.hidden ? 'Show pet' : 'Hide pet'}
+              </button>
+              <button aria-label="Command palette" title="Commands (Ctrl/⌘ K)" onClick={() => openPalette(true)}>
+                {navigator.platform.startsWith('Mac') ? <Command /> : 'Ctrl'} K
+              </button>
+              <button onClick={() => selected ? view(selected) : activity('Active')}>
+                <PanelsTopLeft />Open Workspace
+              </button>
+            </div>
+          )}
           {page === 'settings' && (
             <>
               <div className="row">

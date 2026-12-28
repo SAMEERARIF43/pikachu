@@ -126,3 +126,12 @@ it('dismisses only the panel and can run the offline sample when reopened', asyn
   expect(await screen.findByRole('heading', { name: 'Northwind review' })).toBeVisible()
   expect(screen.getByText('Private draft — Nothing sent')).toBeVisible()
 })
+
+it('accepts keyboard activation after an interrupted drag', () => {
+  render(<FloatingPet />)
+  const pet = button('Open Pebble')
+  fireEvent.pointerCancel(pet)
+  fireEvent.keyDown(pet, { key: 'Enter' })
+  fireEvent.click(pet)
+  expect(invoke).toHaveBeenCalledWith('launch')
+})

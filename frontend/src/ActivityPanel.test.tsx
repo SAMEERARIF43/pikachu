@@ -371,3 +371,20 @@ it('lets mute preempt startup and ignores a late listening response', async () =
   expect(onSignal).not.toHaveBeenCalledWith('listening')
   expect(screen.getByText('Microphone muted')).toBeVisible()
 })
+
+it('keeps compact pause available after confirmation and does not poll on open', async () => {
+  const fetcher = vi.fn(async (url: string, req: RequestInit) => {
+    if (url.endsWith('/voice/mute')) return Response.json({ state: 'muted', available: true })
+    if (req.method === 'PATCH') return Response.json({
+      ...settings, paused: true, generation: 'e'.repeat(32),
+    })
+    return Response.json([])
+  })
+  vi.stubGlobal('fetch', fetcher)
+  render(<ActivityPanel connection={connection} visible={false} compact />)
+  expect(fetcher).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Privacy Pause' }))
+  expect(fetcher.mock.calls.some(([url]) => url.endsWith('/voice/mute'))).toBe(true)
+  await screen.findByText(/Last confirmed · Activity paused/)
+  expect(screen.getByRole('button', { name: 'Privacy Pause' })).toBeEnabled()
+})

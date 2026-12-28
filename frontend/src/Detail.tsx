@@ -138,8 +138,8 @@ function Draft({
       </h3>
       <small>
         {live
-          ? 'Save privately stores this draft on the workspace API.'
-          : 'Edits are session-local. They are not saved to the server.'}
+          ? 'Save changes privately in your workspace.'
+          : 'Edits are session-local. Save privately to keep them here.'}
       </small>
       <p>To {draft.recipient}</p>
       <label>
@@ -193,7 +193,7 @@ function Draft({
           (dirty
             ? 'Unsaved edits'
             : live
-              ? 'Private draft on the workspace API.'
+              ? 'Private draft in your workspace.'
               : 'Saved privately for this session.')}
       </small>
     </section>
@@ -439,7 +439,7 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
         {!events.length && (
           <p>
             {task.remote?.submitted
-              ? 'Snapshot loaded. No new events.'
+              ? 'No steps to display yet.'
               : 'Waiting for confirmation…'}
           </p>
         )}

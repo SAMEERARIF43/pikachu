@@ -1,6 +1,19 @@
 import { useId, type ReactElement } from 'react'
 import type { Job } from '@pikachu/contracts'
-import { Mic, Pause, Brain, Check, CircleAlert, CircleHelp, Ellipsis, Eye, Loader, Moon, Sprout, Star } from 'lucide-react'
+import {
+  Mic,
+  Pause,
+  Brain,
+  Bell,
+  Pencil,
+  Check,
+  CircleAlert,
+  Ellipsis,
+  Sparkles,
+  Moon,
+  Sprout,
+  Star,
+} from 'lucide-react'
 import type { Pet, Starter } from './pack'
 import { Forest } from './Forest'
 
@@ -19,10 +32,10 @@ const badges = {
   thinking: Brain,
   'tracking-paused': Pause,
   neutral: Star,
-  attentive: Eye,
-  working: Loader,
+  attentive: Sparkles,
+  working: Pencil,
   waiting: Ellipsis,
-  question: CircleHelp,
+  question: Bell,
   success: Check,
   error: CircleAlert,
   sleeping: Moon,
@@ -30,14 +43,24 @@ const badges = {
 export type Pose = keyof typeof badges
 export type Signal = 'listening' | 'thinking' | 'tracking-paused' | 'error' | undefined
 const states: Record<Pose, string> = {
-  neutral: 'idle', attentive: 'active', working: 'working', thinking: 'thinking',
-  sleeping: 'sleeping', listening: 'listening', success: 'task-completed',
-  question: 'notification', waiting: 'notification', error: 'error',
+  neutral: 'idle',
+  attentive: 'active',
+  working: 'working',
+  thinking: 'thinking',
+  sleeping: 'sleeping',
+  listening: 'listening',
+  success: 'task-completed',
+  question: 'notification',
+  waiting: 'notification',
+  error: 'error',
   'tracking-paused': 'tracking-paused',
 }
 
 export function companionPose(
-  jobs: Job['state'][], signal: Signal, launcher: boolean, completed: boolean,
+  jobs: Job['state'][],
+  signal: Signal,
+  launcher: boolean,
+  completed: boolean,
 ): Pose {
   if (signal) return signal
   if (jobs.includes('failed')) return 'error'
@@ -50,9 +73,37 @@ export function companionPose(
   return launcher ? 'attentive' : 'neutral'
 }
 
+export const poseLabel: Record<Pose, string> = {
+  neutral: 'Idle',
+  attentive: 'Active',
+  working: 'Working',
+  thinking: 'Processing',
+  sleeping: 'Task paused',
+  listening: 'Listening',
+  success: 'Task completed',
+  question: 'Needs input',
+  waiting: 'Needs attention',
+  error: 'Check status',
+  'tracking-paused': 'Tracking paused',
+}
+
+const accents: Record<Pose, string> = {
+  neutral: '#a1ecd6',
+  attentive: '#8ce8be',
+  working: '#91d4ff',
+  thinking: '#cfbaff',
+  sleeping: '#b3c1eb',
+  listening: '#50efd0',
+  success: '#a2f396',
+  question: '#ffe198',
+  waiting: '#ffe198',
+  error: '#ff8793',
+  'tracking-paused': '#ffc460',
+}
+
 export function PlainPet({ pose }: { pose: Pose }) {
-  const Icon = pose === 'neutral' || pose === 'attentive' ? Sprout : badges[pose]
-  return <Icon className="plain" data-state={states[pose]} />
+  const Icon = pose === 'neutral' ? Sprout : badges[pose]
+  return <Icon className="plain" style={{ background: accents[pose] }} data-state={states[pose]} />
 }
 
 interface Appearance {
@@ -149,33 +200,32 @@ function Face({ pose, glasses, screen }: { pose: Pose; glasses: boolean; screen:
     </g>
   )
 }
-export const VectorPet: PetRenderer = ({ kind = 'pebble', pose, color, glasses = false, flower }) => {
+export const VectorPet: PetRenderer = ({
+  kind = 'pebble',
+  pose,
+  color,
+  glasses = false,
+  flower,
+}) => {
   const id = useId()
   const fill = (key: string) => 'url(#' + id + key + ')'
   const stone = kind === 'pebble'
   const byte = kind === 'byte'
   const tilt = pose === 'question' ? 9 : pose === 'sleeping' ? -5 : 0
-  const mark = {
-    listening: '♪',
-    thinking: '…',
-    'tracking-paused': 'Ⅱ',
-    neutral: '',
-    attentive: '',
-    success: '✦',
-    working: '✎',
-    error: '!',
-    question: '?',
-    waiting: '…',
-    sleeping: 'z',
-  }[pose]
+  const Badge = badges[pose]
   return (
-    <svg data-state={states[pose]} viewBox="0 0 240 240" className={'pet ' + pose} aria-hidden="true">
+    <svg
+      data-state={states[pose]}
+      viewBox="0 0 240 240"
+      className={'pet ' + pose}
+      aria-hidden="true"
+    >
       <defs>
         <radialGradient id={id + 'body'} cx=".38" cy=".33" r=".72">
-          <stop stopColor={stone ? '#f3efd1' : 'white'} />
+          <stop stopColor={stone ? '#fff9d9' : 'white'} />
           <stop offset=".52" stopColor={stone ? '#c5ceb3' : color} />
-          <stop offset=".8" stopColor={stone ? '#909f94' : color} />
-          <stop offset="1" stopColor={stone ? '#425965' : '#434267'} />
+          <stop offset=".8" stopColor={stone ? '#89a59c' : color} />
+          <stop offset="1" stopColor={stone ? '#344f59' : '#434267'} />
         </radialGradient>
         <linearGradient id={id + 'moss'} x2=".2" y2="1">
           <stop stopColor="#f8ffaf" />
@@ -270,7 +320,14 @@ export const VectorPet: PetRenderer = ({ kind = 'pebble', pose, color, glasses =
         {flower && (
           <g transform="translate(69 84)">
             {[0, 72, 144, 216, 288].map((a) => (
-              <ellipse key={a} cy="-12" rx="8" ry="11" fill="#fff4f7" transform={'rotate(' + a + ')'} />
+              <ellipse
+                key={a}
+                cy="-12"
+                rx="8"
+                ry="11"
+                fill="#fff4f7"
+                transform={'rotate(' + a + ')'}
+              />
             ))}
             <circle r="8" fill="#ffbd45" />
           </g>
@@ -300,20 +357,12 @@ export const VectorPet: PetRenderer = ({ kind = 'pebble', pose, color, glasses =
           />
         )
       })}
-      {mark && (
-        <text
-          x="199"
-          y="57"
-          fontSize="40"
-          textAnchor="middle"
-          fill="#fff9c6"
-          fontWeight="900"
-          stroke="#243248"
-          strokeWidth="5"
-          paintOrder="stroke"
-        >
-          {mark}
-        </text>
+      {pose !== 'neutral' && (
+        <g transform="translate(36 43)">
+          <circle r="32" fill="#112633" />
+          <circle r="28" fill={accents[pose]} />
+          <Badge x="-17" y="-17" width="34" height="34" stroke="#112633" strokeWidth="2.6" />
+        </g>
       )}
     </svg>
   )
@@ -322,9 +371,13 @@ export function PetView({ pet, ...appearance }: Appearance & { pet: Pet }) {
   if (!('src' in pet)) return <VectorPet {...appearance} kind={pet.id} />
   const Badge = badges[appearance.pose]
   return (
-    <span data-state={states[appearance.pose]} className={'image-pet ' + appearance.pose} aria-hidden="true">
+    <span
+      data-state={states[appearance.pose]}
+      className={'image-pet ' + appearance.pose}
+      aria-hidden="true"
+    >
       <img className="pet" src={pet.src} alt="" draggable="false" />
-      <span className="badge" style={{ background: appearance.color }}>
+      <span className="badge" style={{ background: accents[appearance.pose] }}>
         <Badge />
       </span>
     </span>
@@ -339,8 +392,74 @@ export function Scene({
     <div className="scene" aria-hidden="true">
       <Forest />
       {!hidden && (
-        <div className="hero">{plain ? <PlainPet pose={props.pose} /> : <PetView {...props} />}</div>
+        <div className="hero">
+          {plain ? <PlainPet pose={props.pose} /> : <PetView {...props} />}
+        </div>
       )}
+    </div>
+  )
+}
+
+// A wide, static landscape for the launcher. The pet itself uses the floating renderer.
+export function Glade({
+  name,
+  hidden,
+  plain,
+  ...appearance
+}: Appearance & {
+  name: string
+  hidden: boolean
+  plain: boolean
+  pet: Pet
+}) {
+  const { pose } = appearance
+  return (
+    <div className="glade">
+      <svg className="hills" viewBox="0 0 520 154" preserveAspectRatio="none" aria-hidden="true">
+        {Array.from({ length: 32 }, (_, i) => (
+          <circle
+            key={i}
+            cx={(i * 67 + 18) % 520}
+            cy={(i * 37 + 8) % 96}
+            r={i % 4 ? 0.85 : 1.55}
+            fill="#eefdd5"
+            opacity={i % 3 ? 0.5 : 0.95}
+          />
+        ))}
+        <path d="M281 20a14 14 0 1 0 16 21Q277 43 281 20" fill="#fff9cc" />
+        <path fill="#47727a" d="M140 154L266 81l33 12 49-31 30 26 31-11 28 9 83-45v113Z" />
+        <path fill="#23505a" d="M84 154L239 109l34-8 37 5 27-13 85 21 98-40v80Z" />
+        {[0, 1].map((layer) => (
+          <g key={layer} fill={layer ? '#102e38' : '#173e48'}>
+            {Array.from({ length: 28 }, (_, i) => {
+              const x = i * 20 + 7 * layer
+              const scale = (x < 210 ? 0.2 : x > 430 ? 0.9 : 0.47) + ((i * 17) % 7) / 16
+              return (
+                <path
+                  key={i}
+                  transform={'translate(' + x + ' ' + (146 + layer * 20) + ') scale(' + scale + ')'}
+                  d="M0-78L-11-52H-6L-16-32H-9L-21-9H-3V4H3V-9H21L9-32H16L6-52H11Z"
+                />
+              )
+            })}
+          </g>
+        ))}
+        <path fill="#102e38" d="M0 113 Q84 110 193 136 T385 127 T520 117V154H0Z" />
+        <ellipse cx="370" cy="135" rx="61" ry="6" fill="#568e77" />
+        <ellipse cx="370" cy="134" rx="43" ry="4" fill="#1a4545" />
+      </svg>
+      {!hidden && (
+        <div className="glade-pet">
+          {plain ? <PlainPet pose={pose} /> : <PetView {...appearance} />}
+        </div>
+      )}
+      <div className="identity">
+        <h1>{name}</h1>
+        <span role="status" style={{ color: accents[pose] }}>
+          <i className="dot" />
+          {pose === 'tracking-paused' ? 'Paused at last check' : poseLabel[pose]}
+        </span>
+      </div>
     </div>
   )
 }
