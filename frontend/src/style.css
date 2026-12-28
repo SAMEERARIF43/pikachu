@@ -1467,3 +1467,45 @@ kbd {font: 12px var(--system); border: 1px solid var(--edge); border-radius: 5px
 .safety-line[data-alert=error] > svg {color: var(--danger)}
 .daily .recap {margin: 0; padding: 10px 16px; background: var(--wash)}
 .daily .recap p {margin-top: 6px}
+
+/* Playbooks Studio */
+.playbooks main {width: min(100%, 1200px); justify-self: center}
+.studio {font-size: 14px; overflow-wrap: anywhere; container-type: inline-size}
+.studio h1, .studio h2, .studio h3 {margin: 0}
+.studio h2 {font-size: 18px}
+.studio button {font-size: var(--secondary); min-height: 36px}
+.studio p {margin-block: 10px; line-height: 1.55}
+.studio [role=alert], .studio [role=status] {padding: 12px; border-radius: var(--radius)}
+.studio [role=alert] {color: var(--danger); background: color-mix(in srgb,var(--danger) 9%,transparent)}
+.studio [role=status] {color: var(--mint); background: var(--tint)}
+.pb-layout {display: grid; grid-template-columns: minmax(195px, 26%) minmax(0,1fr); margin-top: 24px; border-top: 1px solid var(--edge)}
+.pb-line {display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space)}
+.pb-layout .pb-line {min-height: 40px; margin-bottom: 12px}
+.pb-layout nav {display: block; margin: 0; padding: var(--inset) 16px 0 0; border-right: 1px solid var(--edge)}
+.pb-layout nav button {text-align: left; white-space: normal; gap: var(--space)}
+.pb-layout nav button > div {min-width: 0}
+.pb-layout nav button > svg:last-child {margin-left: auto}
+.pb-layout nav .pb-line button {width: auto; color: var(--mint)}
+.pb-layout nav small {margin-top: 2px; font-weight: 450}
+.pb-editor, .pb-note {padding: var(--inset)}
+.pb-editor fieldset {min-width: 0; border: 0; margin: 0; padding: 0}
+.pb-editor fieldset + fieldset:not(.pb-step), .pb-preview {margin-top: 20px; border-top: 1px solid var(--edge); padding-top: 18px}
+.pb-editor .pb-step {margin-top: 20px; padding-left: 14px; border-left: 2px solid var(--mint)}
+.pb-step legend {font-size: 15px; font-weight: 650; max-width: 100%}
+.pb-step small {margin: 3px 0 12px}
+.pb-editor label {display: block; font-size: var(--secondary); min-width: 0}
+.pb-editor :is(input,select) {font-size: 14px; margin: 5px 0 0; width: 100%; min-width: 0}
+.pb-editor .buttons {margin: 18px 0}
+.pb-fields {display: grid; grid-template-columns: repeat(auto-fit,minmax(min(125px,100%),1fr)); gap: 12px; margin-bottom: 12px}
+.pb-editor h2 small {display: inline; font-weight: 500; margin-left: var(--space)}
+.pb-preview ol {list-style: none}
+.pb-preview li {padding: 14px 0; border-bottom: 1px solid var(--edge)}
+.pb-preview .pb-line {min-height: 0; margin-bottom: var(--space)}
+.pb-preview small {color: var(--warning); font-weight: 600}
+.pb-resolution {text-transform: capitalize; color: var(--warning); font-weight: 650}
+.pb-resolution[data-result=resolved] {color: var(--mint)}
+@container (max-width: 670px) {
+  .pb-layout {display: block}
+  .pb-layout nav {padding: 12px 0; border-right: 0; border-bottom: 1px solid var(--edge)}
+  .pb-editor, .pb-note {padding-inline: 0}
+}

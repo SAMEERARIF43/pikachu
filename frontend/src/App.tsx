@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import {
+  BookOpen,
   PanelLeft,
   EyeOff,
   Eye,
@@ -30,6 +31,8 @@ import {
   Sprout,
   X,
 } from 'lucide-react'
+import { PlaybooksPanel } from './PlaybooksPanel'
+import type { Playbook } from './contracts'
 import { Palette, type Action } from './Palette'
 import { Diagnostics } from './Diagnostics'
 import { Consent } from './Consent'
@@ -48,7 +51,7 @@ import { titles, samples, steps, type Sample } from './samples'
 
 const tabs = ['Active', 'Needs attention', 'History'] as const
 type Tab = (typeof tabs)[number]
-type Page = 'tracking' | 'welcome' | 'launcher' | 'activity' | 'detail' | 'settings'
+type Page = 'playbooks' | 'tracking' | 'welcome' | 'launcher' | 'activity' | 'detail' | 'settings'
 const icons = {
   standard: CalendarDays,
   'ambiguous-meeting': CircleHelp,
@@ -173,6 +176,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
   const [remote, connect] = useState(() => (config.enabled ? new ApiRunner(config) : null))
   const runner = remote ?? local
   useEffect(() => remote?.start(), [remote])
+  const [playbook, selectBook] = useState<Playbook>()
   const [compactTracking, expandTracking] = useState(false)
   const [collapsed, collapse] = useState(false)
   const [palette, openPalette] = useState(false)
@@ -380,6 +384,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
           : []),
         { label: 'Open launcher', run: launcher },
         { label: 'Open history', run: () => activity('History') },
+        { label: 'Open playbooks', run: () => go('playbooks') },
         { label: 'Open memory', run: memory },
         { label: 'Open settings', run: settings },
         { label: themeLabel, run: toggleTheme },
@@ -493,6 +498,9 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                 <button onClick={() => go('tracking')} aria-current={page === 'tracking' ? 'page' : undefined}>
                   <ShieldCheck />Daily activity
                 </button>
+                <button onClick={() => go('playbooks')} aria-current={page === 'playbooks' ? 'page' : undefined}>
+                  <BookOpen />Playbooks
+                </button>
                 <button aria-label="Open memory" onClick={memory}>
                   <Brain />
                   Memory
@@ -599,6 +607,9 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                 blocked={!!remote?.recoveryBlocked}
                 live={!!remote?.live}
               />
+              {playbook && <button className="row recent" onClick={() => go('playbooks')}>
+                <BookOpen />Playbook · {playbook.name} · v{playbook.version}<ChevronRight />
+              </button>}
               <div className="launch-summary">
                 <button aria-label="Daily activity" onClick={() => go('tracking')}>
                   <History />Daily activity
@@ -613,6 +624,8 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
               </div>
             </>
           )}
+          {page === 'playbooks' && <PlaybooksPanel key={"playbooks-" + config.scope} connection={remote ? config : null}
+            selected={playbook} onSelect={selectBook} />}
           <ActivityPanel onMicRisk={setMicRisk} onSignal={setSignal} key={config.scope} connection={remote ? config : null}
             visible={page === 'tracking' || (page === 'launcher' && compactTracking)}
             compact={page === 'launcher'} />
@@ -656,6 +669,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                       config.token === next.token
                     )
                       return
+                    selectBook(undefined)
                     configure(next)
                     connect(next.enabled ? new ApiRunner(next) : null)
                     pick(undefined)
