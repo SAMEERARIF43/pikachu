@@ -2129,10 +2129,13 @@ version = "0.1.0"
 dependencies = [
  "gtk",
  "keyring",
+ "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-global-shortcut",
  "webbrowser",
+ "windows",
  "windows-sys 0.61.2",
 ]
 

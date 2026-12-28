@@ -1,5 +1,6 @@
 // The main window drives polling. No background capture, retained handles or disk queue.
-use std::sync::Mutex;
+use crate::uia;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -17,7 +18,7 @@ trait Source {
 }
 
 fn permitted(context: Context) -> bool {
-    context.risks == [Some(false); 4]
+    uia::clear(context.risks)
         && matches!(context.kind, "editor" | "browser" | "terminal")
 }
 
@@ -37,7 +38,8 @@ pub type Observation = (String, u64, bool, &'static str, Option<&'static str>);
 
 #[derive(Default)]
 pub struct Watcher {
-    generation: Option<String>,
+    generation: Option<Arc<str>>,
+    teaching: uia::Session,
     labels: bool,
     project: Option<&'static str>,
     apps: Desktop,
@@ -48,7 +50,7 @@ pub struct Watcher {
 impl Watcher {
     fn configure(&mut self, generation: Option<String>, labels: bool) {
         *self = Self {
-            generation,
+            generation: generation.map(Arc::from),
             labels,
             ..Self::default()
         };
@@ -94,7 +96,7 @@ impl Watcher {
 }
 
 #[derive(Default, Clone, Copy)]
-struct Desktop {
+pub(crate) struct Desktop {
     notepad: bool,
     paint: bool,
 }
@@ -102,8 +104,8 @@ struct Desktop {
 impl Desktop {
     fn allows(&self, family: &str) -> bool {
         match family {
-            "Microsoft.WindowsNotepad_8wekyb3d8bbwe" => self.notepad,
-            "Microsoft.Paint_8wekyb3d8bbwe" => self.paint,
+            uia::NOTEPAD => self.notepad,
+            uia::PAINT => self.paint,
             _ => false,
         }
     }
@@ -119,6 +121,15 @@ impl Source for Desktop {
 #[cfg(windows)]
 impl Source for Desktop {
     fn foreground(&self) -> Option<Context> {
+        let (_, surface) = self.verified_window()?;
+        Some(Context { app: surface.pid, kind: "editor", afk: surface.afk,
+            risks: surface.risks, label: None })
+    }
+}
+
+#[cfg(windows)]
+impl Desktop {
+    pub(crate) fn verified_window(&self) -> Option<(windows_sys::Win32::Foundation::HWND, uia::Surface)> {
         use windows_sys::Win32::{
             Foundation::CloseHandle,
             Storage::Packaging::Appx::GetPackageFamilyName,
@@ -128,7 +139,8 @@ impl Source for Desktop {
             },
             UI::{
                 Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
-                WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
+                WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindow,
+                    GetWindowDisplayAffinity, GetWindowThreadProcessId, GW_OWNER, WDA_NONE},
             },
         };
         // SAFETY: all output buffers live through the synchronous Win32 calls. The only
@@ -147,13 +159,14 @@ impl Source for Desktop {
             let mut capacity = family.len() as u32;
             let packaged = GetPackageFamilyName(process, &mut capacity, family.as_mut_ptr()) == 0;
             CloseHandle(process);
-            // Package identity only. Browsers cannot attest to private mode,
+            // Browsers cannot attest to private mode,
             // banking or DRM here. Do not query titles, paths or tab metadata.
             if !packaged {
                 return None;
             }
             let name = family.get(..capacity.checked_sub(1)? as usize)?;
-            if !self.allows(&String::from_utf16(name).ok()?) {
+            let family = String::from_utf16(name).ok()?;
+            if !self.allows(&family) {
                 return None;
             }
             let mut input = LASTINPUTINFO {
@@ -163,14 +176,68 @@ impl Source for Desktop {
             if GetLastInputInfo(&mut input) == 0 || GetForegroundWindow() != window {
                 return None;
             }
-            Some(Context {
-                app: pid,
-                kind: "editor",
+            let package = match family.as_str() {
+                uia::NOTEPAD => uia::NOTEPAD,
+                uia::PAINT => uia::PAINT,
+                _ => return None,
+            };
+            let mut class = [0u16; 128];
+            let count = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32);
+            let class = String::from_utf16(class.get(..count as usize)?).ok()?;
+            let mut affinity = WDA_NONE;
+            let protected = (GetWindowDisplayAffinity(window, &mut affinity) != 0)
+                .then_some(affinity != WDA_NONE);
+            if !uia::window_allowed(package, &class, protected, !GetWindow(window, GW_OWNER).is_null()) {
+                return None;
+            }
+            let mut confirmed = 0;
+            if GetForegroundWindow() != window
+                || GetWindowThreadProcessId(window, &mut confirmed) == 0 || confirmed != pid {
+                return None;
+            }
+            Some((window, uia::Surface {
+                package, pid,
                 afk: GetTickCount().wrapping_sub(input.dwTime) >= 300_000,
-                risks: [Some(false); 4],
-                label: None,
-            })
+                // Private browsing, banking and credential apps are excluded by
+                // the package/class pair. UIA also checks every descendant.
+                risks: [Some(false), Some(false), Some(false), protected],
+            }))
         }
+    }
+}
+
+// Reconfiguration (including Privacy Pause) replaces the Arc and clears the
+// session even when an identical API generation is later re-enabled.
+pub(crate) struct Lease {
+    generation: Arc<str>,
+    session: Option<u64>,
+    pub apps: Desktop,
+}
+
+impl Watcher {
+    pub(crate) fn begin_teaching(&mut self, generation: &str, enabled: bool) -> Option<u64> {
+        let consent = self.generation.as_deref() == Some(generation)
+            && (self.apps.notepad || self.apps.paint);
+        self.teaching.start(enabled, consent)
+    }
+
+    pub(crate) fn stop_teaching(&mut self, id: u64) {
+        if self.teaching.active(id) {
+            self.teaching.stop();
+        }
+    }
+
+    pub(crate) fn lease(&self, generation: &str, session: Option<u64>) -> Option<Lease> {
+        let active = self.generation.as_ref()?;
+        if &**active != generation || session.is_some_and(|id| !self.teaching.active(id)) {
+            return None;
+        }
+        Some(Lease { generation: active.clone(), session, apps: self.apps })
+    }
+
+    pub(crate) fn current(&self, lease: &Lease) -> bool {
+        self.generation.as_ref().is_some_and(|g| Arc::ptr_eq(g, &lease.generation))
+            && lease.session.is_none_or(|id| self.teaching.active(id))
     }
 }
 
@@ -239,6 +306,31 @@ mod tests {
         risks: [Some(false); 4],
         label: Some("Pebble"),
     };
+
+    #[test]
+    fn pause_stop_and_reconfigure_revoke_teaching_leases() {
+        let mut watcher = Watcher::default();
+        assert!(watcher.begin_teaching("a", true).is_none());
+        watcher.configure(Some("a".into()), false);
+        watcher.apps.notepad = true;
+        assert!(watcher.begin_teaching("b", true).is_none());
+        assert!(watcher.begin_teaching("a", false).is_none());
+        let first = watcher.begin_teaching("a", true).unwrap();
+        let old = watcher.lease("a", Some(first)).unwrap();
+        watcher.stop_teaching(first);
+        assert!(!watcher.current(&old));
+        let next = watcher.begin_teaching("a", true).unwrap();
+        assert!(watcher.lease("a", Some(first)).is_none());
+        let pending = watcher.lease("a", Some(next)).unwrap();
+        let preview = watcher.lease("a", None).unwrap();
+        assert!(watcher.current(&pending));
+        watcher.configure(None, false);
+        assert!(watcher.lease("a", None).is_none());
+        assert!(!watcher.current(&pending));
+        watcher.configure(Some("a".into()), false);
+        assert!(!watcher.current(&preview));
+        assert!(!watcher.current(&pending));
+    }
 
     #[test]
     fn requires_known_package_identity() {
