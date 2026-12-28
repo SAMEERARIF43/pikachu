@@ -4,6 +4,8 @@ use std::sync::atomic::Ordering;
 mod placement;
 mod security;
 mod watcher;
+mod uia;
+mod teaching;
 #[cfg(target_os = "linux")]
 use gtk::{gdk, prelude::*};
 use placement::{Area, Point};
@@ -313,6 +315,10 @@ pub fn run() {
             pet_mask,
             watcher::watch_control,
             watcher::watch_sample,
+            teaching::teach_start,
+            teaching::teach_stop,
+            teaching::teach_capture,
+            teaching::resolve_semantic_target,
             hide_pet,
             security::credential,
             security::open_google_consent
