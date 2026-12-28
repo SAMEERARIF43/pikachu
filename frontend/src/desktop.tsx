@@ -3,8 +3,8 @@ import { listen, emitTo } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useRef, useState } from 'react'
 import { petMask } from './petMask'
-import { Sprout, X } from 'lucide-react'
-import { pebble, pack, PetView, type Pose } from './Pet'
+import { X } from 'lucide-react'
+import { pebble, pack, PetView, PlainPet, type Pose } from './Pet'
 
 import { readLibrary } from './importPet'
 import type { Pet } from './pack'
@@ -175,7 +175,7 @@ export function FloatingPet() {
           if (!dragging.current && isTauri()) void invoke('launch')
         }}
       >
-        {prefs.plain ? <Sprout className="plain" /> : <PetView pet={pet} pose={pose} {...prefs} />}
+        {prefs.plain ? <PlainPet pose={pose} /> : <PetView pet={pet} pose={pose} {...prefs} />}
       </button>
       <button
         className="remove-pet"

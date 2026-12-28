@@ -113,7 +113,8 @@ export class Client {
     cursor?: number,
     method = body ? 'POST' : 'GET',
   ) {
-    const r = await fetch(origin(this.connection.base) + '/v1/' + path, {
+    const prefix = /^activity\/(12|24)h-summary$/.test(path) ? '/api/' : '/v1/'
+    const r = await fetch(origin(this.connection.base) + prefix + path, {
       signal: signal ?? null,
       redirect: 'error',
       cache: 'no-store',
