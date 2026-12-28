@@ -281,7 +281,7 @@ export function ActivityPanel({
         </div>
         <small role="status">
           {!api
-            ? 'Local sample · Tracking and voice unavailable'
+            ? 'Tracking and voice are unavailable in local samples.'
             : [
                 settings?.paused && !busy && !error
                   ? 'Last confirmed · Activity paused'
@@ -294,7 +294,7 @@ export function ActivityPanel({
         {api && (
           <small>
             {summary
-              ? 'Last snapshot · 24h · ' +
+              ? 'Last 24 hours · ' +
                 summary.active +
                 ' min active · ' +
                 summary.idle +
@@ -316,7 +316,7 @@ export function ActivityPanel({
           <div>
             <h3>Local sample</h3>
             <p>
-              Activity unavailable in Local sample. Choose a connected workspace in Settings to use
+              Activity unavailable in local samples. Connect a workspace in Settings to use
               tracking and voice.
             </p>
           </div>
