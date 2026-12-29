@@ -142,6 +142,7 @@ it.each([
   [503, /operator/],
 ] as const)('reports blocked preview %s', async (status, pattern) => {
   await open(Response.json({}, { status }))
+  fireEvent.change(screen.getByLabelText('Example for query'), { target: { value: 'Sample' } })
   fireEvent.click(button('Dry-run preview'))
   expect(await screen.findByRole('alert')).toHaveTextContent(pattern)
   expect(button('Teach Pebble')).toBeDisabled()
@@ -189,4 +190,27 @@ it('only compiles a specified existing recording', async () => {
     url + '/recordings/session/stop',
     { body: JSON.stringify({ name: book.name }) },
   ])
+})
+
+it('requires a fresh choice for every preview slot and clears choices on reload', async () => {
+  const fetcher = await open(Response.json([book]))
+  const input = screen.getByLabelText('Example for query')
+  expect(input).toHaveValue('')
+  expect(button('Dry-run preview')).toBeDisabled()
+  fireEvent.click(button('Dry-run preview'))
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  fireEvent.change(input, { target: { value: 'Northwind' } })
+  expect(button('Dry-run preview')).toBeEnabled()
+  fireEvent.click(button('Refresh'))
+  await screen.findByText(/Choose a saved playbook/)
+  expect(fetcher.mock.calls.every(([, req]) => req.method === 'GET')).toBe(true)
+})
+
+it('rejects recorded slot values and defaults before preview', async () => {
+  for (const field of ['value', 'default']) {
+    const stored = { ...step, slot: { ...step.slot, [field]: 'private' } }
+    const fetcher = serve(Response.json({ ...book, steps: [stored] }))
+    await expect(new PlaybooksClient(connection).inspect('demo')).rejects.toThrow()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  }
 })
