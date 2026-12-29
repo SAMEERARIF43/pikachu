@@ -1509,3 +1509,10 @@ kbd {font: 12px var(--system); border: 1px solid var(--edge); border-radius: 5px
   .pb-layout nav {padding: 12px 0; border-right: 0; border-bottom: 1px solid var(--edge)}
   .pb-editor, .pb-note {padding-inline: 0}
 }
+
+.teach {padding: var(--inset); border-left: 3px solid var(--mint); background: var(--wash)}
+.teach ol {list-style: none; margin-block: 16px}
+.teach li {padding-block: var(--space); border-bottom: 1px solid var(--edge)}
+.teach label {display: block; margin-bottom: 12px}
+.teach input {display: block; width: min(100%, 30rem)}
+.pb-preview > button {margin-top: 12px}

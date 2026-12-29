@@ -8,6 +8,8 @@ import {
   type UIAStep,
   type VariableSlot,
 } from './contracts'
+import { Teaching } from './Teaching'
+import { useNativeAccess, resolve, switchWindow, type Access, type Resolution } from './nativeUia'
 import { InvalidPlaybook, PlaybooksClient, variables } from './playbooks'
 
 type Props = {
@@ -140,7 +142,53 @@ const examples = {
   boolean: [true, false],
 }
 
-function Preview({ result, values }: { result: DryRunPreview; values: Map<string, string> }) {
+function Preview({
+  result,
+  values,
+  access,
+  desktop,
+}: {
+  result: DryRunPreview
+  values: Map<string, string>
+  access: Access | undefined
+  desktop: boolean
+}) {
+  const [native, setNative] = useState<Resolution[]>()
+  const [status, report] = useState('')
+  const [checking, check] = useState(false)
+  const pending = useRef<AbortController | null>(null)
+  useEffect(() => {
+    setNative(undefined)
+    report('')
+    check(false)
+    return () => pending.current?.abort()
+  }, [access])
+  async function verify() {
+    if (!access || checking) return
+    const task = new AbortController()
+    pending.current = task
+    const signal = AbortSignal.any([task.signal, access.signal])
+    setNative(undefined)
+    check(true)
+    report('Switch to the target window now. Read-only check in 3 seconds.')
+    try {
+      await switchWindow(signal)
+      await access.check()
+      const results: Resolution[] = []
+      for (const item of result.steps) {
+        signal.throwIfAborted()
+        results.push(await resolve(access.generation, item.step.target))
+      }
+      await access.check()
+      signal.throwIfAborted()
+      setNative(results)
+      report('')
+    } catch {
+      if (!signal.aborted) report('Native verification unavailable. No actions executed.')
+    } finally {
+      if (!signal.aborted) check(false)
+    }
+  }
   const region = useRef<HTMLElement>(null)
   useEffect(() => {
     region.current?.focus()
@@ -151,7 +199,20 @@ function Preview({ result, values }: { result: DryRunPreview; values: Map<string
         <ShieldCheck />
         Dry-run preview — no actions executed
       </h3>
-      {result.state === 'needs_review' && (
+      {desktop && (
+        <>
+          <button disabled={!access || checking} onClick={verify}>
+            Check native targets
+          </button>
+          <p>
+            {!access
+              ? 'Active watcher consent required.'
+              : status ||
+                'Switch to the target window within 3 seconds. Missing can also mean a blocked or unavailable control.'}
+          </p>
+        </>
+      )}
+      {(result.state === 'needs_review' || native?.some((r) => r !== 'resolved')) && (
         <p role="alert">Paused for review. Check each unresolved target before trying again.</p>
       )}
       <ol>
@@ -162,8 +223,14 @@ function Preview({ result, values }: { result: DryRunPreview; values: Map<string
                 {i + 1}. {effects[step.action]} · {step.target.name_path.join(' › ')}
               </strong>
               <span className="pb-resolution" data-result={resolution}>
+                {desktop ? 'Backend · ' : ''}
                 {resolution}
               </span>
+              {native && (
+                <span className="pb-resolution" data-result={native[i]}>
+                  Native · {native[i]}
+                </span>
+              )}
             </div>
             {step.action === 'set_value' && (
               <p>
@@ -187,6 +254,7 @@ function Preview({ result, values }: { result: DryRunPreview; values: Map<string
 }
 
 export function PlaybooksPanel({ connection, selected, onSelect }: Props) {
+  const { access, desktop, reason } = useNativeAccess(connection)
   const [books, setBooks] = useState<Playbook[]>([])
   const [book, setBook] = useState<Playbook>()
   const [draft, setDraft] = useState<Playbook>()
@@ -231,6 +299,8 @@ export function PlaybooksPanel({ connection, selected, onSelect }: Props) {
         setBooks([])
         choose()
       }
+      if (desktop && err instanceof ApiError && [401, 403, 503].includes(err.status))
+        window.dispatchEvent(new Event('pebble:watch-reset'))
       fail(notice(err))
     } finally {
       if (mounted.current) setBusy('')
@@ -271,17 +341,15 @@ export function PlaybooksPanel({ connection, selected, onSelect }: Props) {
 
   return (
     <section className="studio" aria-label="Playbooks Studio">
-      <div className="pb-line">
-        <h1>Playbooks</h1>
-        <button disabled aria-describedby="teach-gate">
-          <LockKeyhole />
-          Teach Pebble
-        </button>
-      </div>
-      <p id="teach-gate">
-        Recording needs Milestone 3.5 hardware sign-off and native Windows UI Automation
-        integration. Privacy Pause always blocks recording.
-      </p>
+      <Teaching
+        access={access}
+        reason={reason}
+        connection={connection}
+        disabled={!!busy || dirty || conflict || deleting}
+        onSaved={(saved) => {
+          setBooks((rows) => [saved, ...rows.filter((b) => b.playbook_id !== saved.playbook_id)])
+        }}
+      />
       {!connection ? (
         <p className="pb-note">
           Playbooks require the local backend. Choose a connected runner in Settings. Northwind
@@ -453,7 +521,9 @@ export function PlaybooksPanel({ connection, selected, onSelect }: Props) {
                     Dry-run preview
                   </button>
                 </fieldset>
-                {preview && <Preview result={preview} values={values} />}
+                {preview && (
+                  <Preview result={preview} values={values} access={access} desktop={desktop} />
+                )}
               </div>
             )}
           </div>
