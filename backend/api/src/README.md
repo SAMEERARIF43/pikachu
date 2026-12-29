@@ -28,6 +28,10 @@ Run from `backend/api` in a full checkout with Python 3.12+ and uv. The API and 
 
 ## Start locally
 
+With locked dependencies installed and `PEBBLE_SESSIONS` already supplied
+privately, run `backend/api/start.sh` from the repository root. It starts
+the loopback API only. The worker still runs separately.
+
 In terminal one, install the locked dependencies, create a temporary bearer session and start the API in the background. Keep this shell for the example requests.
 
 ```sh
@@ -63,6 +67,10 @@ api -N -H 'Last-Event-ID: 2' "$url/jobs/$job/events"
 Use a new request key to create another job. Stop the worker with Ctrl+C and run `kill "$api_pid"` and `unset PEBBLE_TOKEN PEBBLE_SESSIONS` in terminal one when finished.
 
 ## Integration notes
+
+The first successful job receipt has `last_sequence: 1` because the queued
+event commits with the job. A client with no applied events starts replay
+at `Last-Event-ID: 0`. After applying event 1, resume at 1 to receive event 2.
 
 - Each token maps to one server-configured pair of user and workspace IDs. Use a JSON object mapping random tokens of at least 32 characters to two-element string arrays in `PEBBLE_SESSIONS`. Restart the API to rotate or remove entries. This local allowlist has no automatic expiry. The worker needs no bearer. Never commit tokens.
 - Every request uses `Authorization: Bearer <token>`. The API rejects extra body fields including workspace IDs. Credential-free CORS preflights are allowed for the localhost and 127.0.0.1 Vite origins on port 1420 and the local Tauri origins in `src/api.py`. Use streaming fetch so the desktop can set Authorization and Last-Event-ID.
@@ -289,8 +297,11 @@ settings, intervals and recaps. No provider credentials or model calls are neede
   Use `src.main:app` or the factory above with the same session configuration.
   The API never imports unscoped observations from the old local activity.db.
 - `GET /v1/activity` returns `enabled`, `paused`, `labels` and an opaque
-  `generation`. All flags start false and the initial generation is null.
-- `PATCH /v1/activity` accepts any subset of those flags. Send the latest
+  `generation`. The three preferences start false and the initial generation is null.
+  The read-only `kill_switch` reflects current operator policy independently
+  of consent. Local sampling requires an explicit false value.
+  `preserves_pause_on_delete: true` identifies servers supporting safe deletion.
+- `PATCH /v1/activity` accepts any subset of the three preferences. Send the latest
   generation to enable tracking, resume or enable labels. A stale opt-in returns
   409. Reload and request fresh confirmation. Each change rotates the generation.
   For instant Privacy Pause send only `{"paused":true}`. Stop observation locally
@@ -299,10 +310,18 @@ settings, intervals and recaps. No provider credentials or model calls are neede
 - `GET /v1/activity/intervals` returns minute starts, local days, kinds and
   nullable labels. `GET /v1/activity/recaps` returns daily active and AFK minute
   counts and a local suggestion.
-- `DELETE /v1/activity` returns 204 after deleting all intervals and recaps
-  atomically and resetting consent. Only disabled settings with a fresh generation
-  remain to reject delayed opt-ins. Data is retained until deletion. SQLite
-  secure_delete is enabled. This does not erase external device backups.
+- `DELETE /v1/activity` returns 204 after atomically deleting that user's
+  workspace intervals and recaps, disabling tracking and labels, preserving
+  Privacy Pause and rotating the generation. SQLite secure_delete is enabled.
+  External backups require separate cleanup.
+- Set `PEBBLE_ACTIVITY_RETENTION_DAYS` identically on the API and worker
+  (1–3650, for example 30). An unset value or 0 keeps automatic expiry off.
+  With expiry enabled, each workspace retains today and that many preceding
+  local calendar days. Reads hide older activity immediately. The worker
+  purges old minutes and recaps on its next maintenance pass (at startup
+  and every minute), including while paused or under the operator switch.
+  Back up and review this setting before starting an upgraded worker. Longer
+  retention cannot restore purged records.
 - The global kill switch blocks capture, coaching and new opt-ins. Inspection,
   pause, disable and deletion remain available.
 

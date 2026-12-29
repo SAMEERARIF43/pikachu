@@ -91,15 +91,14 @@ class Voice:
             return {"state": state, "available": self.factory is not None}
 
     def enable(self, owner):
-        with self.db.read() as session:
-            check_privacy(session, owner)
+        # A mute can arrive while the initial privacy check waits on SQLite.
+        # Register startup first so stop() can cancel it before any device opens.
+        require_enabled()
         with self.lock:
             if self.starting or self.adapters or (self.thread and self.thread.is_alive()):
                 if self.owner == owner and not self.cancel.is_set() and not self.starting:
                     return
                 raise Problem(409, "Microphone busy.", "Wait for capture to stop.")
-            if not self.factory:
-                raise Problem(503, "Local voice unavailable.", "Configure offline voice assets.")
             self.owner = owner
             self.starting = True
             self.state = "starting"
@@ -107,6 +106,12 @@ class Voice:
 
         started = False
         try:
+            with self.db.read() as session:
+                check_privacy(session, owner)
+            if self.cancel.is_set():
+                return
+            if not self.factory:
+                raise Problem(503, "Local voice unavailable.", "Configure offline voice assets.")
             # Factory constructs an inactive device. Mute must never wait for model loading.
             try:
                 devices = self.factory()

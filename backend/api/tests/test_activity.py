@@ -53,7 +53,14 @@ async def tracker(tmp_path, monkeypatch):
 
 async def test_default_off(tracker):
     state = (await tracker.get(ROOT)).json()
-    assert state == {"enabled": False, "paused": False, "labels": False, "generation": None}
+    assert state == {
+        "enabled": False,
+        "paused": False,
+        "labels": False,
+        "generation": None,
+        "kill_switch": False,
+        "preserves_pause_on_delete": True,
+    }
     assert ((await tracker.get(ROOT + "/intervals")).json()) == []
 
 
@@ -181,6 +188,10 @@ async def test_kill_switch(tracker, clock, monkeypatch):
     gen = await set_state(tracker, enabled=True)
     await record(tracker, clock, gen)
     monkeypatch.setenv("PEBBLE_KILL_SWITCH", "1")
+    for path in (ROOT, "/api/activity/consent"):
+        assert (await tracker.get(path)).json()["kill_switch"] is True
+    assert (await tracker.patch(ROOT, json={"paused": True})).json()["kill_switch"] is True
+    assert (await tracker.patch(ROOT, json={"enabled": False, "paused": False})).status_code == 503
     assert (await record(tracker, clock, gen)).status_code == 503
     assert (await tracker.patch(ROOT, json={"labels": True})).status_code == 503
     await set_state(tracker, paused=True)
@@ -284,3 +295,57 @@ async def test_summary_groups_categories_without_labels(tracker, clock, hours):
         {"category": "editor", "seconds": 120},
     ]
     assert "github.com" not in response.text and "Pebble" not in response.text
+
+
+async def test_delete_preserves_pause_across_restart(tracker, clock):
+    gen = await set_state(tracker, enabled=True, labels=True)
+    assert (await record(tracker, clock, gen)).json()["recorded"]
+    paused = await set_state(tracker, paused=True)
+    assert (await tracker.delete(ROOT)).status_code == 204
+    db = tracker.app.state.db
+    db.engine.dispose()
+    app = create_app(str(db.engine.url), sessions=SESSIONS)
+    async with local_client(app, "127.0.0.1") as client:
+        state = (await client.get(ROOT)).json()
+        assert state["paused"] and not state["enabled"] and not state["labels"]
+        assert state["generation"] not in (gen, paused, None)
+        assert (await client.get(ROOT + "/intervals")).json() == []
+        assert (await client.post("/v1/playbooks/recordings")).status_code == 403
+        assert (await client.post("/v1/voice/enable")).status_code == 409
+        stale = {"enabled": False, "paused": False, "generation": paused}
+        assert (await client.patch(ROOT, json=stale)).status_code == 409
+        await set_state(client, paused=False)
+        assert (await client.post("/v1/playbooks/recordings")).status_code == 201
+    app.state.db.engine.dispose()
+
+
+async def test_retention_preserves_boundary_and_purges_while_blocked(tracker, clock, monkeypatch):
+    from sqlalchemy import select
+
+    from src.activity import recap_due
+    from src.db import Interval, Recap
+
+    monkeypatch.delenv("PEBBLE_ACTIVITY_RETENTION_DAYS", raising=False)
+    db = tracker.app.state.db
+    gen = await set_state(tracker, enabled=True)
+    assert (await record(tracker, clock, gen)).json()["recorded"]
+    clock[0] += 86400
+    recap_due(db)
+    assert (await record(tracker, clock, gen)).json()["recorded"]
+    assert len((await tracker.get(ROOT + "/recaps")).json()) == 1
+    await set_state(tracker, paused=True)
+    clock[0] += 86400
+    monkeypatch.setenv("PEBBLE_KILL_SWITCH", "1")
+    recap_due(db)
+    assert len((await tracker.get(ROOT + "/recaps")).json()) == 1
+    monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "1")
+    # Expired records are hidden even if the worker is offline.
+    assert (await tracker.get(ROOT + "/recaps")).json() == []
+    assert [r["day"] for r in (await tracker.get(ROOT + "/intervals")).json()] == ["2026-02-02"]
+    recap_due(db)
+    with db.read() as session:
+        assert session.scalar(select(Recap)) is None
+        assert session.scalars(select(Interval.day)).all() == ["2026-02-02"]
+    assert (await tracker.get(ROOT)).json()["paused"]
+    monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "30")
+    assert (await tracker.get(ROOT + "/recaps")).json() == []

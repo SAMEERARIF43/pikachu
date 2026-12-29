@@ -7,6 +7,7 @@ export type Controls = {
   labels: boolean
   generation: string | null
   blocked: boolean
+  preserves_pause_on_delete: boolean
 }
 export type Changes = Partial<Pick<Controls, 'enabled' | 'paused' | 'labels'>>
 type Interval = { kind: string; start: number; label: string | null }
@@ -39,9 +40,10 @@ export class ActivityClient extends Client {
       (changes && generation === value.generation)
     )
       throw Error('Unconfirmed activity settings')
-    // Older servers omit effective policy. Unknown values for a supplied flag deny capture.
+    // A server that cannot report its effective switch cannot authorize local sampling.
     const blocked =
-      ['capture_disabled', 'effective_capture_disabled', 'kill_switch', 'kill_switch_active'].some(
+      value.kill_switch !== false ||
+      ['capture_disabled', 'effective_capture_disabled', 'kill_switch_active'].some(
         (key) => key in value && value[key] !== false,
       ) ||
       ['capture_allowed', 'capture_enabled', 'effective_capture_enabled', 'effective_enabled'].some(
