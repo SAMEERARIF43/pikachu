@@ -495,12 +495,24 @@ cancellation and hard deletion remain available.
 - `GET /v1/playbooks` lists saved records. `GET /v1/playbooks/{id}` opens one.
 - `PATCH /v1/playbooks/{id}` accepts `expected_version`, `name` and the full
   ordered `steps` array. Versions start at 1. Each successful edit increments
-  the version. A stale version returns 409. `DELETE /v1/playbooks/{id}` hard
-  deletes the record.
+  the version. A stale version returns 409.
+- `DELETE /v1/playbooks/{id}/versions/{expected_version}` hard deletes the
+  Playbook only when that revision is current. On 409 reload and confirm
+  again. A missing or inaccessible book returns 404. The old unversioned
+  deletion route is disabled. Never retry it against older APIs as they
+  ignore revision checks. Upgrade Studio and the API together.
 - Each `set_value` declares a string, integer or boolean slot inline. Repeated
   names must use one type. Store placeholders only. Other intents are
   `focus`, `invoke`, `toggle` and `select`.
-- `POST /v1/playbooks/{id}/dry-run` accepts `{"expected_version":1}`. It shows
+- `POST /v1/playbooks/{id}/dry-run` accepts `{"expected_version":1}` for
+  slotless books. For typed steps send synthetic examples, for example
+  `{"expected_version":1,"bindings":{"query":"Sample","count":2,"active":false}}`.
+  Supply exactly one binding per distinct slot. Use strings up to 2000
+  characters, JavaScript-safe integers and JSON booleans. Missing, extra
+  or mistyped inputs return 422 before native inspection. The API validates
+  values in memory and never saves, echoes or forwards them to UIA. Studio
+  displays the checked examples alongside the returned placeholders.
+  The shared preview schema stays unchanged. It shows
   the target, proposed action, typed placeholder where applicable and resolution
   for every step. A missing, protected or ambiguous target yields
   `needs_review`. All proposed UIA actions require fresh human approval because

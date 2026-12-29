@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from itertools import islice
 from threading import Lock
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Path, Request, Response
 from pydantic import Field
 from sqlalchemy import select
 
@@ -36,7 +36,11 @@ class Name(Input):
 
 
 class Revision(Input):
-    expected_version: int = Field(ge=1)
+    expected_version: int = Field(ge=1, le=9007199254740991)
+
+
+class DryRun(Revision):
+    bindings: dict[str, str | int | bool] = Field(default_factory=dict, max_length=100)
 
 
 class Edit(Revision):
@@ -69,12 +73,35 @@ def compile_book(book_id, version, name, steps):
     document = {"playbook_id": book_id, "version": version, "name": name, "steps": steps}
     if not VALIDATORS["Playbook"].is_valid(document):
         raise invalid()
+    slot_types(steps)
+    return document
+
+
+def slot_types(steps):
     types = {}
     for step in steps:
         slot = step.get("slot")
         if slot and types.setdefault(slot["name"], slot["type"]) != slot["type"]:
             raise invalid()
-    return document
+    return types
+
+
+def bind_inputs(document, bindings):
+    # Bind the exact revision before inspecting the desktop. Repeated slots
+    # share one typed value. Neither the saved document nor UIA gets a value.
+    slots = slot_types(document["steps"])
+    if bindings.keys() != slots.keys():
+        raise invalid()
+    types = {"string": str, "integer": int, "boolean": bool}
+    for name, kind in slots.items():
+        value = bindings[name]
+        # bool is a subclass of int in Python. Never coerce one to the other.
+        if type(value) is not types[kind]:
+            raise invalid()
+        if kind == "integer" and abs(value) > 9007199254740991:
+            raise invalid()
+        if kind == "string" and len(value) > 2000:
+            raise invalid()
 
 
 def owned(session, owner, book_id, version=None):
@@ -236,18 +263,23 @@ def playbook_routes(app, db, snapshot: Snapshot | None):
             row.document = compile_book(book_id, body.expected_version + 1, body.name, body.steps)
             return row.document
 
-    @router.delete("/{book_id}", status_code=204)
-    def delete_book(request: Request, book_id: str):
+    # Older servers ignore a body on unversioned DELETE. A distinct path fails
+    # closed in both upgrade directions. Delete only the current revision.
+    @router.delete("/{book_id}/versions/{expected_version}", status_code=204)
+    def delete_book(
+        request: Request, book_id: str, expected_version: str = Path(pattern=r"^[1-9][0-9]{0,15}$")
+    ):
         with db.write() as session:
-            session.delete(owned(session, request.state.owner, book_id))
+            session.delete(owned(session, request.state.owner, book_id, int(expected_version)))
         return Response(status_code=204)
 
     @router.post("/{book_id}/dry-run")
-    def dry_run(request: Request, book_id: str, body: Revision):
+    def dry_run(request: Request, book_id: str, body: DryRun):
         owner = request.state.owner
         with db.read() as session:
             generation = ensure_private(session, owner)
-            owned(session, owner, book_id, body.expected_version)
+            row = owned(session, owner, book_id, body.expected_version)
+            bind_inputs(validate("Playbook", row.document), body.bindings)
         try:
             # Never resolve against a truncated tree which could hide a duplicate.
             targets = list(islice(snapshot(owner), 4097)) if snapshot else []

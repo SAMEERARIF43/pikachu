@@ -294,7 +294,10 @@ export function PlaybooksPanel({ connection, selected, onSelect }: Props) {
       if (mounted.current) apply()
     } catch (err) {
       if (!mounted.current) return
-      if (err instanceof ApiError && err.status === 409) block(true)
+      if (err instanceof ApiError && err.status === 409) {
+        confirm(false)
+        block(true)
+      }
       if (err instanceof ApiError && err.status === 404) {
         setBooks([])
         choose()
@@ -408,7 +411,7 @@ export function PlaybooksPanel({ connection, selected, onSelect }: Props) {
                 </div>
                 {deleting && (
                   <div className="buttons">
-                    <p>Delete this playbook permanently, including any newer revision?</p>
+                    <p>Delete version {book.version} permanently? A newer revision will block deletion.</p>
                     <button disabled={!!busy} onClick={() => confirm(false)}>
                       Cancel
                     </button>
@@ -416,7 +419,7 @@ export function PlaybooksPanel({ connection, selected, onSelect }: Props) {
                       disabled={!!busy}
                       onClick={() =>
                         request('Deleting…', async (api) => {
-                          await api.remove(book.playbook_id)
+                          await api.remove(book)
                           return () => {
                             setBooks((rows) =>
                               rows.filter((row) => row.playbook_id !== book.playbook_id),
@@ -488,7 +491,7 @@ export function PlaybooksPanel({ connection, selected, onSelect }: Props) {
                   <p>
                     {dirty
                       ? 'Save or discard edits before previewing.'
-                      : 'Only saved targets are checked. Example values stay on this device and are never submitted.'}
+                      : 'The local API checks these example values against the saved version. They are never saved or entered into another app.'}
                   </p>
                   <div className="pb-fields">
                     {variables(book).map((slot) => (
@@ -512,7 +515,7 @@ export function PlaybooksPanel({ connection, selected, onSelect }: Props) {
                     className="primary"
                     onClick={() =>
                       request('Checking targets…', async (api) => {
-                        const result = await api.preview(book)
+                        const result = await api.preview(book, values)
                         return () => show(result)
                       })
                     }
