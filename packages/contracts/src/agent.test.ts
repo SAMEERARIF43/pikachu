@@ -330,12 +330,19 @@ test("stale keys, mismatched receipts and user-originated global stops fail clos
   );
 });
 
-test("published Draft 7 wire definitions match the TypeBox source byte for byte", () => {
+const publishedSchema = readFileSync(new URL("../schema.json", import.meta.url), "utf8");
+
+function assertSchemaParity(text: string) {
+  assert.equal(text.replace(/\r\n/g, "\n"), JSON.stringify(schema, null, 2) + "\n");
+}
+
+test("published Draft 7 wire definitions match the TypeBox source", () => {
   assert.equal(schema.$schema, "http://json-schema.org/draft-07/schema#");
-  assert.equal(
-    readFileSync(new URL("../schema.json", import.meta.url), "utf8"),
-    JSON.stringify(schema, null, 2) + "\n",
-  );
+  assertSchemaParity(publishedSchema);
+});
+
+test("schema parity accepts Windows CRLF checkouts", () => {
+  assertSchemaParity(publishedSchema.replace(/\r?\n/g, "\r\n"));
 });
 
 test("structured targets use opaque resource IDs rather than paths or dot segments", () => {
