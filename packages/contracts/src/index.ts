@@ -85,3 +85,5 @@ export function verifyTimings(job: Job, samples: readonly unknown[]): void {
     elapsed = timing.elapsed_ms;
   }
 }
+
+export { acceptAgentStep, acceptStopReceipt, consumeDecision, selectSurface, validateStop } from "./agent.ts";
