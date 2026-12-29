@@ -1038,6 +1038,702 @@
           }
         }
       }
+    },
+    "AgentSurfaceTier": {
+      "type": "string",
+      "enum": [
+        "structured_tool",
+        "windows_uia",
+        "opt_in_local_vision"
+      ]
+    },
+    "AgentSurface": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "tier"
+          ],
+          "properties": {
+            "tier": {
+              "type": "string",
+              "enum": [
+                "structured_tool",
+                "windows_uia"
+              ]
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "tier",
+            "opt_in",
+            "eligible_visible_task"
+          ],
+          "properties": {
+            "tier": {
+              "const": "opt_in_local_vision",
+              "type": "string"
+            },
+            "opt_in": {
+              "const": true,
+              "type": "boolean"
+            },
+            "eligible_visible_task": {
+              "const": true,
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    "AgentStepEvent": {
+      "if": {
+        "type": "object",
+        "required": [
+          "surface"
+        ],
+        "properties": {
+          "surface": {
+            "type": "object",
+            "required": [
+              "tier"
+            ],
+            "properties": {
+              "tier": {
+                "const": "opt_in_local_vision",
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "required": [
+          "untrusted_sources"
+        ],
+        "properties": {
+          "untrusted_sources": {
+            "contains": {
+              "const": "vision",
+              "type": "string"
+            },
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "job_id",
+            "revision",
+            "sequence",
+            "timestamp_utc",
+            "step_id",
+            "display_key",
+            "surface",
+            "untrusted_sources",
+            "type"
+          ],
+          "properties": {
+            "job_id": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "revision": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "sequence": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "timestamp_utc": {
+              "format": "date-time",
+              "pattern": "Z$",
+              "type": "string"
+            },
+            "step_id": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "display_key": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "surface": {
+              "$ref": "#/definitions/AgentSurface"
+            },
+            "untrusted_sources": {
+              "uniqueItems": true,
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "screen",
+                  "email",
+                  "web",
+                  "vision"
+                ]
+              }
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "proposed",
+                "awaiting_approval",
+                "executing",
+                "completed",
+                "stopped",
+                "failed"
+              ]
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "job_id",
+            "revision",
+            "sequence",
+            "timestamp_utc",
+            "step_id",
+            "display_key",
+            "surface",
+            "untrusted_sources",
+            "type",
+            "reason"
+          ],
+          "properties": {
+            "job_id": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "revision": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "sequence": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "timestamp_utc": {
+              "format": "date-time",
+              "pattern": "Z$",
+              "type": "string"
+            },
+            "step_id": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "display_key": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "surface": {
+              "$ref": "#/definitions/AgentSurface"
+            },
+            "untrusted_sources": {
+              "uniqueItems": true,
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "screen",
+                  "email",
+                  "web",
+                  "vision"
+                ]
+              }
+            },
+            "type": {
+              "const": "blocked",
+              "type": "string"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "excluded_action",
+                "privacy_pause",
+                "ineligible_surface",
+                "ambiguous_target",
+                "permission_denied",
+                "approval_required",
+                "budget_exhausted",
+                "timeout",
+                "verification_failed",
+                "kill_switch"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "ActionRiskClass": {
+      "type": "string",
+      "enum": [
+        "external_send",
+        "payment",
+        "credential_or_security_change",
+        "destructive_file_or_system"
+      ]
+    },
+    "ApprovalTarget": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "tool",
+            "resource_id"
+          ],
+          "properties": {
+            "tool": {
+              "type": "string",
+              "enum": [
+                "cli",
+                "file",
+                "mcp"
+              ]
+            },
+            "resource_id": {
+              "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}(?![\\s\\S])",
+              "type": "string"
+            }
+          }
+        },
+        {
+          "$ref": "#/definitions/UIATarget"
+        }
+      ]
+    },
+    "ApprovalRequest": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "approval_id",
+            "job_id",
+            "job_revision",
+            "user_id",
+            "workspace_id",
+            "account_id",
+            "target",
+            "inputs_summary",
+            "inputs_hash",
+            "proposed_effect",
+            "issued_at_utc",
+            "expires_at_utc",
+            "risk_class",
+            "action"
+          ],
+          "properties": {
+            "approval_id": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "job_id": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "job_revision": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "user_id": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "workspace_id": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "account_id": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/definitions/ApprovalTarget"
+            },
+            "inputs_summary": {
+              "pattern": "^(?=.*\\S)[^\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069]{1,240}(?![\\s\\S])",
+              "type": "string"
+            },
+            "inputs_hash": {
+              "pattern": "^[a-f0-9]{64}(?![\\s\\S])",
+              "type": "string"
+            },
+            "proposed_effect": {
+              "pattern": "^(?=.*\\S)[^\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069]{1,240}(?![\\s\\S])",
+              "type": "string"
+            },
+            "issued_at_utc": {
+              "format": "date-time",
+              "pattern": "Z$",
+              "type": "string"
+            },
+            "expires_at_utc": {
+              "format": "date-time",
+              "pattern": "Z$",
+              "type": "string"
+            },
+            "risk_class": {
+              "const": "external_send",
+              "type": "string"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "send_email",
+                "send_invite",
+                "share_resource"
+              ]
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "approval_id",
+            "job_id",
+            "job_revision",
+            "user_id",
+            "workspace_id",
+            "account_id",
+            "target",
+            "inputs_summary",
+            "inputs_hash",
+            "proposed_effect",
+            "issued_at_utc",
+            "expires_at_utc",
+            "risk_class",
+            "action"
+          ],
+          "properties": {
+            "approval_id": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "job_id": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "job_revision": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "user_id": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "workspace_id": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "account_id": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/definitions/ApprovalTarget"
+            },
+            "inputs_summary": {
+              "pattern": "^(?=.*\\S)[^\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069]{1,240}(?![\\s\\S])",
+              "type": "string"
+            },
+            "inputs_hash": {
+              "pattern": "^[a-f0-9]{64}(?![\\s\\S])",
+              "type": "string"
+            },
+            "proposed_effect": {
+              "pattern": "^(?=.*\\S)[^\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069]{1,240}(?![\\s\\S])",
+              "type": "string"
+            },
+            "issued_at_utc": {
+              "format": "date-time",
+              "pattern": "Z$",
+              "type": "string"
+            },
+            "expires_at_utc": {
+              "format": "date-time",
+              "pattern": "Z$",
+              "type": "string"
+            },
+            "risk_class": {
+              "const": "destructive_file_or_system",
+              "type": "string"
+            },
+            "action": {
+              "const": "delete_single_file",
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "ApprovalRecord": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "request",
+        "action_digest",
+        "signature"
+      ],
+      "properties": {
+        "request": {
+          "$ref": "#/definitions/ApprovalRequest"
+        },
+        "action_digest": {
+          "pattern": "^[a-f0-9]{64}(?![\\s\\S])",
+          "type": "string"
+        },
+        "signature": {
+          "pattern": "^[a-f0-9]{128}(?![\\s\\S])",
+          "type": "string"
+        }
+      }
+    },
+    "ApprovalDecision": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "approval_id",
+        "job_id",
+        "job_revision",
+        "decision",
+        "decided_at_utc"
+      ],
+      "properties": {
+        "approval_id": {
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "type": "string"
+        },
+        "job_id": {
+          "pattern": "^[a-zA-Z0-9._-]+$",
+          "type": "string"
+        },
+        "job_revision": {
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "decision": {
+          "type": "string",
+          "enum": [
+            "approve",
+            "reject"
+          ]
+        },
+        "decided_at_utc": {
+          "format": "date-time",
+          "pattern": "Z$",
+          "type": "string"
+        }
+      }
+    },
+    "StopKillCommand": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "client_command_key",
+            "requested_at_utc",
+            "origin",
+            "job_id",
+            "job_revision"
+          ],
+          "properties": {
+            "client_command_key": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "requested_at_utc": {
+              "format": "date-time",
+              "pattern": "Z$",
+              "type": "string"
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "workspace",
+                "companion_launcher",
+                "native_tray",
+                "global_shortcut"
+              ]
+            },
+            "job_id": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "job_revision": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "client_command_key",
+            "requested_at_utc",
+            "origin",
+            "scope"
+          ],
+          "properties": {
+            "client_command_key": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "requested_at_utc": {
+              "format": "date-time",
+              "pattern": "Z$",
+              "type": "string"
+            },
+            "origin": {
+              "const": "operator_kill_switch",
+              "type": "string"
+            },
+            "scope": {
+              "const": "global",
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "StopKillReceipt": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "client_command_key",
+            "requested_at_utc",
+            "origin",
+            "job_id",
+            "halted",
+            "acknowledged_at_utc",
+            "requested_revision",
+            "resulting_revision",
+            "last_sequence"
+          ],
+          "properties": {
+            "client_command_key": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "requested_at_utc": {
+              "format": "date-time",
+              "pattern": "Z$",
+              "type": "string"
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "workspace",
+                "companion_launcher",
+                "native_tray",
+                "global_shortcut"
+              ]
+            },
+            "job_id": {
+              "pattern": "^[a-zA-Z0-9._-]+$",
+              "type": "string"
+            },
+            "halted": {
+              "const": true,
+              "type": "boolean"
+            },
+            "acknowledged_at_utc": {
+              "format": "date-time",
+              "pattern": "Z$",
+              "type": "string"
+            },
+            "requested_revision": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "resulting_revision": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "last_sequence": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "client_command_key",
+            "requested_at_utc",
+            "origin",
+            "scope",
+            "halted",
+            "acknowledged_at_utc"
+          ],
+          "properties": {
+            "client_command_key": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "requested_at_utc": {
+              "format": "date-time",
+              "pattern": "Z$",
+              "type": "string"
+            },
+            "origin": {
+              "const": "operator_kill_switch",
+              "type": "string"
+            },
+            "scope": {
+              "const": "global",
+              "type": "string"
+            },
+            "halted": {
+              "const": true,
+              "type": "boolean"
+            },
+            "acknowledged_at_utc": {
+              "format": "date-time",
+              "pattern": "Z$",
+              "type": "string"
+            }
+          }
+        }
+      ]
     }
   },
   "anyOf": [
@@ -1082,6 +1778,36 @@
     },
     {
       "$ref": "#/definitions/Scenario"
+    },
+    {
+      "$ref": "#/definitions/AgentSurfaceTier"
+    },
+    {
+      "$ref": "#/definitions/AgentSurface"
+    },
+    {
+      "$ref": "#/definitions/AgentStepEvent"
+    },
+    {
+      "$ref": "#/definitions/ActionRiskClass"
+    },
+    {
+      "$ref": "#/definitions/ApprovalTarget"
+    },
+    {
+      "$ref": "#/definitions/ApprovalRequest"
+    },
+    {
+      "$ref": "#/definitions/ApprovalRecord"
+    },
+    {
+      "$ref": "#/definitions/ApprovalDecision"
+    },
+    {
+      "$ref": "#/definitions/StopKillCommand"
+    },
+    {
+      "$ref": "#/definitions/StopKillReceipt"
     }
   ]
 }

@@ -133,10 +133,100 @@ export type VariableSlot = Static<typeof VariableSlot>;
 export type UIAStep = Static<typeof UIAStep>;
 export type Playbook = Static<typeof Playbook>;
 export type DryRunPreview = Static<typeof DryRunPreview>;
+// Phase 5 events are observations, never dispatch instructions. Provenance
+// lists contain source classes only, never source text or executable payloads.
+const AgentSurfaceTier = choices("structured_tool", "windows_uia", "opt_in_local_vision");
+const AgentSurface = T.Union([
+  record({ tier: choices("structured_tool", "windows_uia") }),
+  record({
+    tier: T.Literal("opt_in_local_vision"), opt_in: T.Literal(true),
+    eligible_visible_task: T.Literal(true),
+  }),
+]);
+const envelope = {
+  ...scoped, sequence: positive, timestamp_utc: utc, step_id: id, display_key: id,
+  surface: ref("AgentSurface", AgentSurface),
+  untrusted_sources: T.Array(choices("screen", "email", "web", "vision"), { uniqueItems: true, maxItems: 4 }),
+};
+const AgentStepEvent = T.Union([
+  record({ ...envelope, type: choices("proposed", "awaiting_approval", "executing", "completed", "stopped", "failed") }),
+  record({
+    ...envelope, type: T.Literal("blocked"),
+    reason: choices("excluded_action", "privacy_pause", "ineligible_surface", "ambiguous_target",
+      "permission_denied", "approval_required", "budget_exhausted", "timeout", "verification_failed", "kill_switch"),
+  }),
+], {
+  if: T.Object({ surface: T.Object({ tier: T.Literal("opt_in_local_vision") }) }),
+  then: T.Object({ untrusted_sources: T.Array(T.String(), { contains: T.Literal("vision") }) }),
+});
+
+// Risk classification does not grant permission. PRD §11 exclusions remain
+// outside the operation allowlist even if the user clicks Approve.
+const ActionRiskClass = choices(
+  "external_send", "payment", "credential_or_security_change", "destructive_file_or_system",
+);
+const ApprovalTarget = T.Union([
+  record({ tool: choices("cli", "file", "mcp"), resource_id: T.String({ pattern: "^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}(?![\\s\\S])" }) }),
+  target,
+]);
+const binding = { approval_id: id, job_id: id, job_revision: positive };
+// Redacted, single-line display copy only. Never interpolate these into a command.
+// The authenticated issuer must redact secrets and bind the full normalized
+// action (including recipients, attachments and provider version) by SHA-256.
+// Use a bounded pattern so standalone webview validators need no CommonJS length helper.
+const summary = T.String({ pattern: "^(?=.*\\S)[^\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069]{1,240}(?![\\s\\S])" });
+const intent = {
+  ...binding, user_id: id, workspace_id: id, account_id: id,
+  target: ref("ApprovalTarget", ApprovalTarget),
+  inputs_summary: summary, inputs_hash: T.String({ pattern: "^[a-f0-9]{64}(?![\\s\\S])" }),
+  proposed_effect: summary, issued_at_utc: utc, expires_at_utc: utc,
+};
+const ApprovalRequest = T.Union([
+  record({ ...intent, risk_class: T.Literal("external_send"), action: choices("send_email", "send_invite", "share_resource") }),
+  record({ ...intent, risk_class: T.Literal("destructive_file_or_system"), action: T.Literal("delete_single_file") }),
+]);
+const ApprovalRecord = record({
+  request: ref("ApprovalRequest", ApprovalRequest),
+  action_digest: intent.inputs_hash,
+  signature: T.String({ pattern: "^[a-f0-9]{128}(?![\\s\\S])" }),
+});
+const ApprovalDecision = record({
+  ...binding, decision: choices("approve", "reject"), decided_at_utc: utc,
+});
+
+const command = { client_command_key: positive, requested_at_utc: utc };
+const jobCommand = {
+  ...command, origin: choices("workspace", "companion_launcher", "native_tray", "global_shortcut"),
+  job_id: id,
+};
+const jobStop = { ...jobCommand, job_revision: positive };
+const operatorStop = {
+  ...command, origin: T.Literal("operator_kill_switch"), scope: T.Literal("global"),
+};
+const halt = { halted: T.Literal(true), acknowledged_at_utc: utc };
+const StopKillCommand = T.Union([record(jobStop), record(operatorStop)]);
+const StopKillReceipt = T.Union([record({
+  ...jobCommand, ...halt, requested_revision: positive, resulting_revision: positive,
+  last_sequence: positive,
+}), record({ ...operatorStop, ...halt })]);
+
+export type AgentSurfaceTier = Static<typeof AgentSurfaceTier>;
+export type AgentSurface = Static<typeof AgentSurface>;
+export type AgentStepEvent = Static<typeof AgentStepEvent>;
+export type ActionRiskClass = Static<typeof ActionRiskClass>;
+export type ApprovalTarget = Static<typeof ApprovalTarget>;
+export type ApprovalRequest = Static<typeof ApprovalRequest>;
+export type ApprovalRecord = Static<typeof ApprovalRecord>;
+export type ApprovalDecision = Static<typeof ApprovalDecision>;
+export type StopKillCommand = Static<typeof StopKillCommand>;
+export type StopKillReceipt = Static<typeof StopKillReceipt>;
+
 
 export const definitions = {
   UIATarget, VariableSlot, UIAStep, Playbook, DryRunPreview,
   JobState, Job, JobEvent, TimingEvent, Evidence, Meeting, PrivateDraft, MeetingBrief, Scenario,
+  AgentSurfaceTier, AgentSurface, AgentStepEvent, ActionRiskClass, ApprovalTarget,
+  ApprovalRequest, ApprovalRecord, ApprovalDecision, StopKillCommand, StopKillReceipt,
 };
 export type JobState = Static<typeof JobState>;
 export type Job = Static<typeof Job>;
