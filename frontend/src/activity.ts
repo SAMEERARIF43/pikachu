@@ -175,6 +175,7 @@ export class ActivityClient extends Client {
 }
 
 export function control(generation: string | null = null, labels = false, project = '', apps = '') {
+  if (isTauri()) window.dispatchEvent(new Event("pebble:watch-reset"))
   return isTauri()
     ? invoke<boolean>('watch_control', {
         generation,

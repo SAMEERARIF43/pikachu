@@ -1,3 +1,4 @@
+import { checkedCapture, type Observation } from './nativeUia'
 import { Client } from './api'
 import { parse, type Playbook, type UIAStep, type VariableSlot } from './contracts'
 
@@ -49,10 +50,16 @@ function sameStep(a: UIAStep, b: UIAStep) {
 }
 
 export class PlaybooksClient extends Client {
-  private async read(path: string, body?: object, method?: string, status = 200): Promise<unknown> {
+  private async read(
+    path: string,
+    body?: object,
+    method?: string,
+    status = 200,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
     const response = await this.request(
       'playbooks' + path,
-      AbortSignal.timeout(10000),
+      signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
       body,
       undefined,
       method,
@@ -75,10 +82,94 @@ export class PlaybooksClient extends Client {
     return book
   }
 
-  // Only an existing teaching session can compile. No capture/start API in the Studio.
-  async compile(recording: string, name: string) {
+  // Begin a volatile backend recording only after explicit review. Never
+  // cancel another session on conflict or send unreviewed control values.
+  async saveRecording(
+    name: string,
+    observations: Observation[],
+    signal: AbortSignal,
+    check: () => Promise<void>,
+  ) {
+    const steps = observations.map(checkedCapture)
+    validateBook({ playbook_id: 'review', version: 1, name, steps })
+    await check()
+    signal.throwIfAborted()
+    const root = 'playbooks/recordings'
+    const opened = await this.request(
+      root,
+      AbortSignal.timeout(10000),
+      undefined,
+      undefined,
+      'POST',
+    )
+    const { recording_id: id } = await opened.json()
+    if (opened.status !== 201 || typeof id !== 'string') throw new InvalidPlaybook()
+    const path = root + '/' + segment(id)
+    try {
+      for (const [i, step] of steps.entries()) {
+        signal.throwIfAborted()
+        await check()
+        signal.throwIfAborted()
+        // A checked focus observation can only come from a verified editor
+        // surface after all four native privacy checks have passed.
+        const privacy = {
+          context: 'editor',
+          private: false,
+          banking: false,
+          password_manager: false,
+          drm: false,
+        }
+        const response = await this.request(
+          path + '/steps',
+          AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+          { step, privacy },
+        )
+        if (response.status !== 200 || (await response.json()).count !== i + 1)
+          throw new InvalidPlaybook()
+      }
+      await check()
+      signal.throwIfAborted()
+      const saved = await this.compile(id, name, signal)
+      if (
+        saved.steps.length !== steps.length ||
+        !saved.steps.every((s, i) => sameStep(s, steps[i]!))
+      )
+        throw new InvalidPlaybook()
+      return saved
+    } catch (error) {
+      await this.cancelRecording(id)
+      throw error
+    }
+  }
+
+  async pendingRecording() {
+    const info = await this.read('/recordings')
+    if (info && typeof info === 'object' && 'state' in info) {
+      if (info.state === 'idle') return null
+      if (
+        info.state === 'recording' &&
+        'recording_id' in info &&
+        typeof info.recording_id === 'string'
+      )
+        return segment(info.recording_id)
+    }
+    throw new InvalidPlaybook()
+  }
+
+  async cancelRecording(id: string) {
+    const response = await this.request(
+      'playbooks/recordings/' + segment(id),
+      AbortSignal.timeout(5000),
+      undefined,
+      undefined,
+      'DELETE',
+    )
+    if (response.status !== 204) throw new InvalidPlaybook()
+  }
+
+  async compile(recording: string, name: string, signal?: AbortSignal) {
     const book = validateBook(
-      await this.read('/recordings/' + segment(recording) + '/stop', { name }, 'POST', 201),
+      await this.read('/recordings/' + segment(recording) + '/stop', { name }, 'POST', 201, signal),
     )
     if (book.name !== name || book.version !== 1) throw new InvalidPlaybook()
     return book
