@@ -191,9 +191,10 @@ export class PlaybooksClient extends Client {
     return saved
   }
 
-  async remove(id: string) {
+  async remove(input: Playbook) {
+    const book = validateBook(input)
     const response = await this.request(
-      'playbooks/' + segment(id),
+      'playbooks/' + book.playbook_id + '/versions/' + book.version,
       AbortSignal.timeout(10000),
       undefined,
       undefined,
@@ -202,10 +203,27 @@ export class PlaybooksClient extends Client {
     if (response.status !== 204) throw new InvalidPlaybook()
   }
 
-  async preview(input: Playbook) {
+  async preview(input: Playbook, values: ReadonlyMap<string, string> = new Map()) {
     const book = validateBook(input)
+    const slots = variables(book)
+    if (slots.length !== values.size) throw new InvalidPlaybook()
+    const bindings = Object.fromEntries(slots.map(({ name, type }) => {
+      const value = values.get(name)
+      if (value === undefined) throw new InvalidPlaybook()
+      if (type === 'boolean') {
+        if (value !== 'true' && value !== 'false') throw new InvalidPlaybook()
+        return [name, value === 'true']
+      }
+      if (type === 'integer') {
+        const number = Number(value)
+        if (!Number.isSafeInteger(number) || String(number) !== value) throw new InvalidPlaybook()
+        return [name, number]
+      }
+      return [name, value]
+    }))
     const data = await this.read('/' + book.playbook_id + '/dry-run', {
       expected_version: book.version,
+      ...(slots.length ? { bindings } : {}),
     })
     const preview = parse('DryRunPreview', data)
     if (

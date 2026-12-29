@@ -78,7 +78,24 @@ it('confirms hard deletion and clears the selection', async () => {
   fireEvent.click(button('Delete permanently'))
   await screen.findByText(/No saved playbooks/)
   expect(screen.queryByDisplayValue('query')).toBeNull()
-  expect(fetcher.mock.calls[2]?.[1].method).toBe('DELETE')
+  expect(fetcher.mock.calls[2]).toMatchObject([url + '/demo/versions/1', { method: 'DELETE' }])
+})
+it('never retries an unversioned DELETE when a legacy server rejects the route', async () => {
+  const fetcher = await open(Response.json({}, { status: 404 }))
+  fireEvent.click(button('Delete playbook'))
+  fireEvent.click(button('Delete permanently'))
+  await screen.findByRole('alert')
+  expect(fetcher.mock.calls.filter(([, init]) => init.method === 'DELETE').map(([path]) => path))
+    .toEqual([url + '/demo/versions/1'])
+})
+it('requires reloading and confirming again after a newer edit blocks deletion', async () => {
+  const fetcher = await open(Response.json({}, { status: 409 }), Response.json({ ...book, version: 2 }))
+  fireEvent.click(button('Delete playbook'))
+  fireEvent.click(button('Delete permanently'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Reload latest version' }))
+  await screen.findByText('v2')
+  expect(screen.queryByText('Delete permanently')).toBeNull()
+  expect(fetcher.mock.calls.filter(([, init]) => init.method === 'DELETE')).toHaveLength(1)
 })
 const result = (resolution: string) => ({
   playbook_id: 'demo',
@@ -87,7 +104,7 @@ const result = (resolution: string) => ({
   steps: [{ step, resolution, requires_approval: true }],
 })
 it.each(['resolved', 'missing', 'ambiguous'])(
-  'previews %s without executing or transmitting example values',
+  'previews %s with typed examples and no execution',
   async (resolution) => {
     const fetcher = await open(Response.json(result(resolution)))
     fireEvent.change(screen.getByLabelText('Example for query'), { target: { value: 'Northwind' } })
@@ -99,10 +116,27 @@ it.each(['resolved', 'missing', 'ambiguous'])(
     expect(screen.queryByRole('button', { name: /approve|execute/i })).toBeNull()
     expect(fetcher.mock.calls[2]).toMatchObject([
       url + '/demo/dry-run',
-      { method: 'POST', body: '{"expected_version":1}' },
+      { method: 'POST', body: '{"expected_version":1,"bindings":{"query":"Northwind"}}' },
     ])
   },
 )
+it('sends false and zero as typed values for repeated slots', async () => {
+  const count = { ...step, slot: { name: 'count', type: 'integer' } }
+  const enabled = { ...step, slot: { name: 'enabled', type: 'boolean' } }
+  const steps = [count, enabled, count]
+  const fetcher = serve(Response.json({ ...book, steps }), Response.json({
+    ...result('resolved'),
+    steps: steps.map((step) => ({ step, resolution: 'resolved', requires_approval: true })),
+  }))
+  const client = new PlaybooksClient(connection)
+  const typed = await client.inspect('demo')
+  await client.preview(typed, new Map([['count', '0'], ['enabled', 'false']]))
+  expect(JSON.parse(String(fetcher.mock.calls[1]?.[1].body))).toEqual({
+    expected_version: 1, bindings: { count: 0, enabled: false },
+  })
+  await expect(client.preview(typed, new Map([['count', '1.5'], ['enabled', 'true']]))).rejects.toThrow()
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})
 it.each([
   [403, /Privacy Pause/],
   [503, /operator/],
@@ -145,7 +179,7 @@ it('rejects protected metadata and untrusted preview output', async () => {
     { steps: [{ step, requires_approval: false, resolution: 'resolved' }] },
   ]) {
     serve(Response.json(book), Response.json({ ...result('resolved'), ...patch }))
-    await expect(client.preview(await client.inspect('demo'))).rejects.toThrow()
+    await expect(client.preview(await client.inspect('demo'), new Map([['query', 'Sample']]))).rejects.toThrow()
   }
 })
 it('only compiles a specified existing recording', async () => {
