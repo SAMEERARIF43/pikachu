@@ -1,4 +1,5 @@
 mod companion;
+mod emergency;
 use companion::Companion;
 use std::sync::atomic::Ordering;
 mod placement;
@@ -335,6 +336,7 @@ pub fn run() {
                 .text("visibility", "Hide/Show Pet")
                 .text("plain", "Plain Icon Mode")
                 .text("active", "Active Jobs")
+                .text("emergency-stop", "Stop Active Work")
                 .separator()
                 .text("quit", "Quit")
                 .build()?;
@@ -347,6 +349,12 @@ pub fn run() {
                 .tooltip("Pebble")
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id().as_ref() {
+                    "emergency-stop" => {
+                        let state = app.state::<Mutex<watcher::Watcher>>();
+                        // Revoke and latch before notifying windows, even after a panic.
+                        let record = state.lock().unwrap_or_else(|e| e.into_inner()).emergency_stop();
+                        let _ = app.emit(emergency::EVENT, record);
+                    }
                     "quit" => app.exit(0),
                     "visibility" => {
                         let visible = app.state::<Companion>().visible.load(Ordering::Relaxed);

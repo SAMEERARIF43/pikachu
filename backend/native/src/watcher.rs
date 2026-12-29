@@ -1,5 +1,5 @@
 // The main window drives polling. No background capture, retained handles or disk queue.
-use crate::uia;
+use crate::{emergency::StopRecord, uia};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -38,6 +38,7 @@ pub type Observation = (String, u64, bool, &'static str, Option<&'static str>);
 
 #[derive(Default)]
 pub struct Watcher {
+    stop: Option<StopRecord>,
     generation: Option<Arc<str>>,
     teaching: uia::Session,
     labels: bool,
@@ -48,8 +49,31 @@ pub struct Watcher {
 }
 
 impl Watcher {
+    pub(crate) fn emergency_stop(&mut self) -> StopRecord {
+        self.configure(None, false);
+        let record = StopRecord::request();
+        self.stop = Some(record.clone());
+        record
+    }
+
+    pub(crate) fn stop_status(&self) -> Option<&StopRecord> {
+        self.stop.as_ref()
+    }
+
+    // Rust-only until a workspace permission and the backend receipt flow are reviewed.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn acknowledge_stop(&mut self, generation: u64) -> bool {
+        self.stop.as_mut().is_some_and(|stop| stop.acknowledge(generation))
+    }
+
+    fn stop_pending(&self) -> bool {
+        self.stop_status().is_some_and(|stop| !stop.acknowledged)
+    }
+
     fn configure(&mut self, generation: Option<String>, labels: bool) {
+        let generation = generation.filter(|_| !self.stop_pending());
         *self = Self {
+            stop: self.stop.take(),
             generation: generation.map(Arc::from),
             labels,
             ..Self::default()
@@ -241,6 +265,31 @@ impl Watcher {
     }
 }
 
+struct Snapshot(Option<Context>);
+impl Source for Snapshot {
+    fn foreground(&self) -> Option<Context> { self.0 }
+}
+
+// Never hold the stop lock across an OS read. Arc identity fences an old
+// observation even if the same server generation is explicitly enabled again.
+fn sample(
+    state: &Mutex<Watcher>,
+    generation: &str,
+    now: u64,
+    read: impl FnOnce(Desktop) -> Option<Context>,
+) -> Result<Option<Observation>, String> {
+    let lock = || state.lock().map_err(|_| "Watcher unavailable");
+    let Some(lease) = lock()?.lease(generation, None) else {
+        return Ok(None);
+    };
+    let snapshot = Snapshot(read(lease.apps));
+    let mut watcher = lock()?;
+    if !watcher.current(&lease) {
+        return Ok(None);
+    }
+    Ok(watcher.poll(generation, now, &snapshot))
+}
+
 #[tauri::command]
 pub fn watch_control(
     state: tauri::State<'_, Mutex<Watcher>>,
@@ -252,6 +301,9 @@ pub fn watch_control(
     let mut watcher = state.lock().map_err(|_| "Watcher unavailable")?;
     watcher.configure(None, false);
     if let Some(key) = generation {
+        if watcher.stop_pending() {
+            return Err("Emergency stop pending".into());
+        }
         if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("Invalid activity generation".into());
         }
@@ -276,7 +328,8 @@ pub fn watch_control(
     Ok(cfg!(windows))
 }
 
-#[tauri::command]
+// A slow Windows provider must not block the tray event loop.
+#[tauri::command(async)]
 pub fn watch_sample(
     state: tauri::State<'_, Mutex<Watcher>>,
     generation: String,
@@ -285,19 +338,14 @@ pub fn watch_sample(
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "Clock unavailable")?
         .as_secs();
-    let mut watcher = state.lock().map_err(|_| "Watcher unavailable")?;
-    let source = watcher.apps;
-    Ok(watcher.poll(&generation, now, &source))
+    sample(&state, &generation, now, |apps| apps.foreground())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    struct Fixture(Option<Context>);
-    impl Source for Fixture {
-        fn foreground(&self) -> Option<Context> { self.0 }
-    }
+    use super::Snapshot as Fixture;
 
     const SAFE: Context = Context {
         app: 1,
@@ -397,5 +445,93 @@ mod tests {
         assert!(watcher.poll("a", 300, &safe).is_none());
         assert!(watcher.poll("b", 300, &safe).is_none());
         assert!(watcher.poll("b", 360, &safe).is_none());
+    }
+
+    #[test]
+    fn tray_stop_revokes_teaching_and_preview_without_resuming_on_ack() {
+        let mut watcher = Watcher::default();
+        watcher.configure(Some("a".into()), false);
+        watcher.apps.notepad = true;
+        let session = watcher.begin_teaching("a", true).unwrap();
+        let capture = watcher.lease("a", Some(session)).unwrap();
+        let preview = watcher.lease("a", None).unwrap();
+        let stop = watcher.emergency_stop();
+        assert!(!watcher.current(&capture));
+        assert!(!watcher.current(&preview));
+        assert!(!watcher.teaching.active(session));
+        watcher.configure(Some("a".into()), true);
+        assert!(watcher.lease("a", None).is_none());
+        assert!(watcher.acknowledge_stop(stop.stop_generation));
+        assert!(watcher.lease("a", None).is_none());
+        assert!(watcher.begin_teaching("a", true).is_none());
+        watcher.configure(Some("a".into()), false);
+        assert!(!watcher.current(&preview));
+        assert!(!watcher.current(&capture));
+    }
+
+    #[test]
+    fn stop_during_foreground_read_discards_minute_even_after_reconsent() {
+        let mut watcher = Watcher::default();
+        watcher.configure(Some("a".into()), false);
+        for now in 59..120 {
+            watcher.poll("a", now, &Fixture(Some(SAFE)));
+        }
+        let state = Mutex::new(watcher);
+        let result = sample(&state, "a", 120, |_| {
+            let mut watcher = state.try_lock().expect("stop cannot wait for foreground I/O");
+            let stop = watcher.emergency_stop();
+            assert!(watcher.minute.is_none());
+            assert!(watcher.last.is_none());
+            assert!(watcher.acknowledge_stop(stop.stop_generation));
+            watcher.configure(Some("a".into()), false);
+            Some(SAFE)
+        });
+        assert_eq!(result.unwrap(), None);
+        assert!(state.lock().unwrap().last.is_none());
+    }
+
+    #[test]
+    fn no_listener_needed_and_only_exact_latest_stop_can_be_acknowledged() {
+        let mut watcher = Watcher::default();
+        assert!(watcher.stop_status().is_none());
+        assert!(!watcher.acknowledge_stop(0));
+        let first = watcher.emergency_stop();
+        watcher.configure(None, false);
+        assert_eq!(watcher.stop_status(), Some(&first));
+        let latest = watcher.emergency_stop();
+        let id = latest.stop_generation;
+        assert!(id > first.stop_generation);
+        assert!(!watcher.acknowledge_stop(first.stop_generation));
+        assert!(!watcher.acknowledge_stop(id + 1));
+        assert_eq!(watcher.stop_status(), Some(&latest));
+        assert_eq!(serde_json::to_value(&latest).unwrap(), serde_json::json!({
+            "origin": "native_tray", "stop_generation": id,
+            "requested_at_utc": latest.requested_at_utc, "acknowledged": false
+        }));
+        assert!(latest.requested_at_utc.ends_with('Z'));
+        assert!(watcher.acknowledge_stop(id));
+        assert!(watcher.stop_status().unwrap().acknowledged);
+        assert!(!watcher.emergency_stop().acknowledged);
+        assert!(!watcher.acknowledge_stop(id));
+    }
+
+    #[test]
+    fn pending_stop_cannot_read_the_desktop_or_unlock_uia() {
+        struct Never;
+        impl uia::Tree for Never {
+            fn scan(&self, _: &dyn Fn() -> bool) -> Option<(uia::Surface, Vec<uia::Node>)> {
+                panic!("a stopped lease must not even scan for controls")
+            }
+        }
+
+        let mut watcher = Watcher::default();
+        watcher.configure(Some("a".into()), false);
+        watcher.apps.paint = true;
+        let id = watcher.begin_teaching("a", true).unwrap();
+        let lease = watcher.lease("a", Some(id)).unwrap();
+        watcher.emergency_stop();
+        assert!(uia::capture(&Never, &|| watcher.current(&lease)).is_none());
+        let state = Mutex::new(watcher);
+        assert_eq!(sample(&state, "a", 120, |_| panic!("unexpected read")).unwrap(), None);
     }
 }
