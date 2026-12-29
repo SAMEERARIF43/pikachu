@@ -70,7 +70,8 @@ function savedJob(value: unknown): Saved {
   )
     throw Error('Invalid saved job')
   const { sample, request_key } = value
-  if (!scenario(sample) || !key(request_key) || !record(value.remote)) throw Error('Invalid saved job')
+  if (!scenario(sample) || !key(request_key) || !record(value.remote))
+    throw Error('Invalid saved job')
   const job = parse('Job', value.job)
   const r = value.remote
   if (
@@ -85,6 +86,7 @@ function savedJob(value: unknown): Saved {
           'submitted',
           'conflict',
           'pending',
+          'stopFence',
           'error',
           'choices',
           'controls',
@@ -105,7 +107,9 @@ function savedJob(value: unknown): Saved {
     (r.error !== undefined && typeof r.error !== 'string') ||
     (r.conflict !== undefined && !action(r.conflict)) ||
     (!r.submitted &&
-      (job.version !== 1 || job.last_sequence !== 0 || !['sending', 'offline'].includes(job.state))) ||
+      (job.version !== 1 ||
+        job.last_sequence !== 0 ||
+        !['sending', 'offline'].includes(job.state))) ||
     (r.submitted && ['sending', 'offline'].includes(job.state))
   )
     throw Error('Invalid saved progress')
@@ -120,6 +124,33 @@ function savedJob(value: unknown): Saved {
   if (r.calendarOnly !== undefined) remote.calendarOnly = r.calendarOnly
   if (r.conflict !== undefined) remote.conflict = r.conflict
   if (r.pending !== undefined) remote.pending = savedCommand(r.pending, job.version)
+  // The enclosing saved job binds this fence to its server ID (request key before submission).
+  if (r.stopFence !== undefined) {
+    const fence = savedCommand(r.stopFence, job.version)
+    if (
+      fence.command !== 'stop' ||
+      (remote.pending &&
+        (remote.pending.command !== 'stop' ||
+          remote.pending.command_key !== fence.command_key ||
+          remote.pending.expected_version !== fence.expected_version))
+    )
+      throw Error('Invalid saved stop fence')
+    remote.stopFence = fence
+  } else if (remote.pending?.command === 'stop') {
+    remote.stopFence = remote.pending
+  } else if (remote.conflict === 'stop') {
+    // Older clients did not retain rejected command keys. Require a fresh review, never replay.
+    remote.stopFence = {
+      command: 'stop',
+      command_key: crypto.randomUUID(),
+      expected_version: job.version,
+    }
+  }
+  if (
+    remote.stopFence &&
+    (remote.conflict === 'stop' || remote.stopFence.expected_version !== job.version)
+  )
+    delete remote.pending
   if (r.gmailRetry !== undefined) {
     if (
       !record(r.gmailRetry) ||
@@ -177,6 +208,7 @@ export class ApiRunner extends SampleRunner {
   readonly live: boolean
   private client: Client
   private storage: string
+  private reviewedSnapshots = new WeakSet<Job>()
   private historyDeferred = false
   private historyRequest?: AbortController
   private requests = new Map<Task, AbortController>()
@@ -253,7 +285,8 @@ export class ApiRunner extends SampleRunner {
   reconnect = () => {
     if (this.recoveryBlocked) return
     this.refresh()
-    for (const t of this.tasks) if (t.remote?.error || t.remote?.pending) this.sync(t)
+    for (const t of this.tasks)
+      if (t.remote?.stopFence || t.remote?.error || t.remote?.pending) this.sync(t)
   }
   // Discover jobs submitted by the local voice worker without replaying pending commands.
   pollVoiceJobs = () => {
@@ -309,6 +342,7 @@ export class ApiRunner extends SampleRunner {
   }
   override async deleteJob(t: Task) {
     if (this.recoveryBlocked) throw Error('API recovery is paused')
+    if (t.remote?.stopFence) throw Error('Resolve the pending stop first.')
     if (t.remote && !['completed', 'partial', 'failed', 'stopped'].includes(t.job.state))
       throw Error('Stop the job before deleting it.')
     if (t.deleting) throw Error('Already deleting')
@@ -333,14 +367,21 @@ export class ApiRunner extends SampleRunner {
     if (this.recoveryBlocked) return
     const r = t.remote
     if (r?.live && !this.live) return
-    if (!r || r.pending || r.calendarOnly || !r.controls.includes('retry') || t.job.state !== 'partial')
+    if (
+      !r ||
+      r.stopFence ||
+      r.pending ||
+      r.calendarOnly ||
+      !r.controls.includes('retry') ||
+      t.job.state !== 'partial'
+    )
       return
     r.gmailRetry = { authorization, version: t.job.version + 1 }
     this.send(t, 'retry')
   }
   acceptCalendar(t: Task) {
     if (this.recoveryBlocked) return
-    if (!t.remote || t.job.state !== 'partial' || !t.brief) return
+    if (!t.remote || t.remote.stopFence || t.job.state !== 'partial' || !t.brief) return
     if (t.remote.live) return this.send(t, 'calendar_only')
     t.remote.calendarOnly = true
     this.publish(t)
@@ -367,7 +408,7 @@ export class ApiRunner extends SampleRunner {
   }
   private emergencyStop(t: Task) {
     const r = t.remote
-    if (!r || this.emergencyStops.has(t)) return
+    if (!r || this.emergencyStops.has(t) || (r.stopFence && !r.pending)) return
     if (!r.submitted) {
       r.error = 'Stop not confirmed: the server job ID is unknown. Contact support.'
       this.notify(t)
@@ -377,6 +418,7 @@ export class ApiRunner extends SampleRunner {
       r.pending?.command === 'stop'
         ? r.pending
         : { command: 'stop', command_key: crypto.randomUUID(), expected_version: t.job.version }
+    r.stopFence = command
     r.pending = command
     r.error = 'Stop requested; confirmation is unavailable until the server responds.'
     const c = new AbortController()
@@ -422,16 +464,39 @@ export class ApiRunner extends SampleRunner {
         if (!c.signal.aborted) this.notify(t)
       })
   }
+  canReviewStop(t: Task) {
+    return (
+      !this.recoveryBlocked &&
+      !['stopping', 'stopped'].includes(t.job.state) &&
+      !!t.remote?.stopFence &&
+      !t.remote.pending &&
+      this.reviewedSnapshots.has(t.job)
+    )
+  }
+  reconcileStop(t: Task, reviewed: Job, fence: Command) {
+    const r = t.remote
+    // Every accepted snapshot replaces the job object, even within a revision.
+    if (!r || !this.canReviewStop(t) || reviewed !== t.job || fence !== r.stopFence) return
+    const ended = ['completed', 'failed', 'partial'].includes(reviewed.state)
+    if (!ended && !r.controls.includes('stop')) return
+    delete r.stopFence
+    delete r.conflict
+    if (!ended) return this.send(t, 'stop')
+    this.publish(t)
+    this.sync(t)
+  }
   send(t: Task, command: Action, meeting_id?: string) {
     if (this.recoveryBlocked) return
     const r = t.remote!
+    if (r.stopFence || ['stopping', 'stopped'].includes(t.job.state)) return
     if (!this.live && this.requiresLiveMode(t, command)) {
       r.error = 'Select Live Google Workspace to continue this job.'
       this.publish(t)
       return
     }
     const scopedFinish = command === 'calendar_only' && r.live && t.job.state === 'partial'
-    if (r.pending || (!r.controls.includes(command) && command !== 'stop' && !scopedFinish)) return
+    if (command !== 'stop' && (r.pending || (!r.controls.includes(command) && !scopedFinish)))
+      return
     delete r.conflict
     r.pending = {
       command,
@@ -439,6 +504,7 @@ export class ApiRunner extends SampleRunner {
       expected_version: t.job.version,
       ...(meeting_id ? { meeting_id } : {}),
     }
+    if (command === 'stop') r.stopFence = r.pending
     this.publish(t)
     if (this.recoveryBlocked && command === 'stop') {
       this.emergencyStop(t)
@@ -456,14 +522,24 @@ export class ApiRunner extends SampleRunner {
     )
   }
   private update(t: Task, j: Job) {
-    if ((t.job.state === 'stopping' && !['stopping', 'stopped'].includes(j.state)) ||
-        (t.job.state === 'stopped' && j.state !== 'stopped')) throw Error('Job stopped')
+    if (
+      (t.job.state === 'stopping' && !['stopping', 'stopped'].includes(j.state)) ||
+      (t.job.state === 'stopped' && j.state !== 'stopped')
+    )
+      throw Error('Job stopped')
     const r = t.remote!
     if (
       r.submitted &&
-      (j.job_id !== t.job.job_id || j.version < t.job.version || j.last_sequence < t.job.last_sequence)
+      (j.job_id !== t.job.job_id ||
+        j.version < t.job.version ||
+        j.last_sequence < t.job.last_sequence)
     )
       throw Error('Stale snapshot')
+    if ('scenario' in j && j.scenario !== t.sample) throw Error('Wrong scenario')
+    if (r.stopFence && j.state !== 'stopped' && j.version !== r.stopFence.expected_version) {
+      delete r.pending
+      r.conflict = 'stop'
+    }
     if (j.version > t.job.version) {
       delete r.calendarOnly
       delete t.marks.t_first_useful_result
@@ -482,12 +558,12 @@ export class ApiRunner extends SampleRunner {
     r.confirmed = Date.now()
     delete r.error
     if (state === 'stopped') {
+      delete r.stopFence
       delete r.pending
       delete r.conflict
     }
     if ('scenario' in j) {
       const snapshot = j as Snapshot
-      if (snapshot.scenario !== t.sample) throw Error('Wrong scenario')
       r.controls = snapshot.allowed_controls
       r.choices = snapshot.choices
       if (r.live === undefined && snapshot.scenario === 'standard') {
@@ -501,16 +577,16 @@ export class ApiRunner extends SampleRunner {
           r.live = false
         else if (snapshot.allowed_controls.length > 0) r.live = true
       }
-      if (!r.live) t.meeting = t.inputs.calendar.find((m) => m.event_id === snapshot.meeting_id) ?? null
+      if (!r.live)
+        t.meeting = t.inputs.calendar.find((m) => m.event_id === snapshot.meeting_id) ?? null
       if (t.meeting) t.marks.t_first_useful_result ??= performance.now()
     }
   }
   private consume(t: Task, event: JobEvent) {
     const r = t.remote!
-    if (event.sequence <= r.cursor) return
+    if (r.stopFence || event.sequence <= r.cursor) return
     // A newer queued revision must not bypass acceptEvent via the redirect path.
-    if (event.sequence > t.job.last_sequence &&
-        (r.pending?.command === 'stop' || ['stopping', 'stopped'].includes(t.job.state)))
+    if (event.sequence > t.job.last_sequence && ['stopping', 'stopped'].includes(t.job.state))
       throw new ApiError(409, '')
     if (event.revision < t.job.version) {
       if (event.sequence === r.cursor + 1 && event.sequence <= t.job.last_sequence)
@@ -526,7 +602,8 @@ export class ApiRunner extends SampleRunner {
       this.update(t, { ...t.job, version: event.revision, state: 'queued' })
       r.controls = r.live ? ['stop'] : ['change', 'stop']
     }
-    if (event.sequence !== r.cursor + 1 || event.revision > t.job.version) throw new ApiError(409, '')
+    if (event.sequence !== r.cursor + 1 || event.revision > t.job.version)
+      throw new ApiError(409, '')
     r.cursor = event.sequence
     r.confirmed = Date.now()
     if (event.sequence > t.job.last_sequence) {
@@ -568,7 +645,8 @@ export class ApiRunner extends SampleRunner {
         )
       }
       if (mail)
-        for (const m of t.inputs.messages) if (m.sender === t.meeting.organizer) allowed.add(m.source_id)
+        for (const m of t.inputs.messages)
+          if (m.sender === t.meeting.organizer) allowed.add(m.source_id)
       b = verifyBrief(s, data, allowed)
     }
     if (
@@ -624,6 +702,11 @@ export class ApiRunner extends SampleRunner {
     if (signal.aborted) return
     this.update(t, s)
     if (reset) r.cursor = s.last_sequence
+    if (r.stopFence) {
+      if (!r.pending) this.reviewedSnapshots.add(t.job)
+      this.publish(t)
+      return
+    }
     this.publish(t)
     if (s.state === 'completed' || s.state === 'partial') await this.result(t, s, signal)
     if (signal.aborted || (!active(s) && r.cursor >= s.last_sequence)) return
@@ -666,6 +749,11 @@ export class ApiRunner extends SampleRunner {
       try {
         const receipt = await this.client.command(t.job.job_id, cmd, signal)
         if (signal.aborted) return
+        if (
+          cmd.command === 'stop' &&
+          (receipt.state !== 'stopped' || receipt.version !== cmd.expected_version + 1)
+        )
+          throw new ApiError(409, '')
         this.update(t, receipt)
         if (cmd.command !== 'stop' || receipt.state === 'stopped') delete r.pending
         this.publish(t)
@@ -678,7 +766,7 @@ export class ApiRunner extends SampleRunner {
         r.conflict = cmd.command
         this.publish(t)
         await this.follow(t, signal, true)
-        if (!signal.aborted) {
+        if (!signal.aborted && cmd.command !== 'stop') {
           r.error = describe(e)
           this.publish(t)
         }
@@ -695,6 +783,7 @@ export class ApiRunner extends SampleRunner {
   }
   sync(t: Task) {
     if (this.recoveryBlocked) return
+    this.reviewedSnapshots.delete(t.job)
     clearTimeout(this.retries.get(t))
     this.requests.get(t)?.abort()
     const c = new AbortController()

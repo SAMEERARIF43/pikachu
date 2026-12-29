@@ -69,7 +69,21 @@ async function haltSample(command: JobStop, job: Job) {
   )
 }
 
+type ListenerHealth = 'initializing' | 'connected' | 'unavailable'
+
 export class AgentDemo {
+  private health: ListenerHealth | undefined
+  listenerHealth = () => this.health
+  get canRun() {
+    return this.health === undefined || this.health === 'connected'
+  }
+  setListenerHealth(health: ListenerHealth) {
+    if (this.health === undefined || this.health === health) return
+    this.health = health
+    if (!this.canRun) this.stop('workspace')
+    this.listeners.forEach((listener) => listener())
+  }
+
   private run: Run | undefined
   private listeners = new Set<() => void>()
   private lastKey = 0
@@ -78,7 +92,8 @@ export class AgentDemo {
   private steps = new Map<string, AgentStepEvent['type']>()
   private deliver: Deliver
 
-  constructor(deliver: Deliver = haltSample) {
+  constructor(deliver: Deliver = haltSample, native = false) {
+    this.health = native ? 'initializing' : undefined
     this.deliver = deliver
   }
 
@@ -117,6 +132,7 @@ export class AgentDemo {
   }
 
   start(replay = false) {
+    if (!this.canRun) return
     if (this.run && !['completed', 'stopped'].includes(this.run.job.state)) return
     this.steps.clear()
     const job_id = 'northwind-demo-' + ++this.serial
@@ -167,6 +183,7 @@ export class AgentDemo {
   async decide(request: ApprovalRequest, choice: ApprovalDecision['decision']) {
     const run = this.run
     if (
+      !this.canRun ||
       !run ||
       run.request !== request ||
       run.busy ||
@@ -183,7 +200,7 @@ export class AgentDemo {
     // Local rehearsal only. An authenticated issuer and atomic server ledger
     // are required before any real decision can be consumed.
     await Promise.resolve()
-    if (checking !== this.run) return
+    if (!this.canRun || checking !== this.run) return
     const now = Date.now()
     if (this.issued !== JSON.stringify(checking.request) || !canDecide(run.job, request, now)) {
       this.publish({ ...run, invalid: true })

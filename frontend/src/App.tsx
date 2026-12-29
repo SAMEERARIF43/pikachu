@@ -62,13 +62,14 @@ const icons = {
 const scenarios = Object.keys(titles) as Sample[]
 const builtin = new SampleRunner()
 function group(t: Task): Tab {
+  if (t.remote?.stopFence) return 'Needs attention'
   if (t.remote?.calendarOnly) return 'History'
   if (unverifiedCompletion(t)) return t.remote?.error ? 'Needs attention' : 'Active'
   if (['partial', 'failed', 'needs_input'].includes(t.job.state)) return 'Needs attention'
   return ['completed', 'stopped'].includes(t.job.state) ? 'History' : 'Active'
 }
 function status(t: Task) {
-  if (t.remote?.pending?.command === 'stop' || t.remote?.conflict === 'stop')
+  if (t.remote?.stopFence)
     return 'Stop pending confirmation'
   if (t.remote?.calendarOnly) return 'partial · calendar only'
   if (unverifiedCompletion(t)) return t.remote?.error ? 'Result unavailable' : 'Verifying result'
@@ -77,7 +78,8 @@ function status(t: Task) {
 function last(t: Task) {
   if (unverifiedCompletion(t)) return status(t)
   const key = t.events.at(-1)?.display_key
-  return key ? (steps[key] ?? key) : t.remote ? status(t) : 'Starting local sample'
+  if (key) return Object.hasOwn(steps, key) ? steps[key] : key
+  return t.remote ? status(t) : 'Starting local sample'
 }
 function Launcher({
   run,
@@ -560,7 +562,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
             all
               .filter(
                 (t) =>
-                  t.remote?.pending?.command === 'stop' || t.remote?.conflict || t.remote?.error,
+                  t.remote?.stopFence || t.remote?.conflict || t.remote?.error,
               )
               .map((t) => (
                 <button
@@ -788,7 +790,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                     {tab === 'Active' && task.remote?.live && (
                       <small>Stop the job before deleting it.</small>
                     )}
-                    {(tab === 'History' ||
+                    {!task.remote?.stopFence && (tab === 'History' ||
                       (task.remote?.live && ['partial', 'failed'].includes(task.job.state))) && (
                       <HistoryActions
                         task={task}
@@ -832,7 +834,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                 {selected.remote?.live ? 'Google meeting brief' : titles[selected.sample]} ·{' '}
                 {selected.remote?.live ? 'Live Google Workspace' : 'Fictional sample'}
               </small>
-              {!selected.meeting && selected.job.state !== 'needs_input' && (
+              {!selected.remote?.stopFence && !selected.meeting && selected.job.state !== 'needs_input' && (
                 <h2>{last(selected)}</h2>
               )}
               <Detail
@@ -851,7 +853,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
             ' · ' +
             titles[latest.sample] +
             ' · ' +
-            (latest.remote?.pending?.command === 'stop' ? status(latest) : last(latest))}
+            (latest.remote?.stopFence ? status(latest) : last(latest))}
       </div>
     </div>
   )

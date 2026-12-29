@@ -20,6 +20,7 @@ export interface Task {
     submitted: boolean
     conflict?: import('./api').Action
     pending?: import('./api').Command
+    stopFence?: import('./api').Command
     error?: string
     choices: string[]
     controls: import('./api').Action[]

@@ -28,36 +28,55 @@ function trayNotice(value: unknown): value is TrayStop {
 
 // Lives above navigation so a hidden launcher or an unmounted preview cannot miss a stop.
 export function useAgent(onTray: () => void) {
-  const [agent] = useState(() => new AgentDemo())
+  const [agent] = useState(() => new AgentDemo(undefined, isTauri()))
+  const health = useSyncExternalStore(agent.subscribe, agent.listenerHealth)
   const run = useSyncExternalStore(agent.subscribe, agent.snapshot)
-  const [notice, setNotice] = useState('')
+  const [trayNoticeText, setNotice] = useState('')
   const latest = useRef(0)
   const callback = useRef(onTray)
   callback.current = onTray
   useEffect(() => {
     window.addEventListener('online', agent.retry)
     let disposed = false
-    const subscription =
-      isTauri() &&
-      listen<unknown>('pebble://emergency-stop', ({ payload }) => {
-        if (disposed || !trayNotice(payload) || payload.stop_generation <= latest.current) return
-        latest.current = payload.stop_generation
-        agent.stop('native_tray', payload.requested_at_utc)
-        window.dispatchEvent(new Event('pebble:tray-halt'))
-        window.dispatchEvent(new Event('pebble:watch-reset'))
-        setNotice(
-          'Stopped from system tray · Native tracking and teaching halted. Other jobs and voice have separate controls.',
-        )
-        callback.current()
-      }).catch(() => {
-        if (!disposed) setNotice('Tray notifications unavailable. Use Stop / Kill here.')
-      })
+    let remove: (() => void) | undefined
+    async function attach() {
+      if (agent.listenerHealth() === undefined) return
+      agent.setListenerHealth('initializing')
+      try {
+        const unsubscribe = await listen<unknown>('pebble://emergency-stop', ({ payload }) => {
+          if (disposed || !trayNotice(payload) || payload.stop_generation <= latest.current) return
+          latest.current = payload.stop_generation
+          agent.stop('native_tray', payload.requested_at_utc)
+          window.dispatchEvent(new Event('pebble:tray-halt'))
+          window.dispatchEvent(new Event('pebble:watch-reset'))
+          setNotice(
+            'Stopped from system tray · Native tracking and teaching halted. Other jobs and voice have separate controls.',
+          )
+          callback.current()
+        })
+        if (disposed) unsubscribe()
+        else {
+          remove = unsubscribe
+          agent.setListenerHealth('connected')
+        }
+      } catch {
+        if (!disposed) agent.setListenerHealth('unavailable')
+      }
+    }
+    void attach()
     return () => {
       disposed = true
       window.removeEventListener('online', agent.retry)
-      if (subscription) void subscription.then((remove) => remove?.())
+      agent.setListenerHealth('initializing')
+      remove?.()
     }
   }, [agent])
+  const notice =
+    health === 'initializing'
+      ? 'Connecting to system tray · Approvals blocked.'
+      : health === 'unavailable'
+        ? 'Tray notifications unavailable · Approvals blocked. Local previews suspended.'
+        : trayNoticeText
   return { agent, run, notice }
 }
 
@@ -175,10 +194,11 @@ export function AgentPanel({ agent, run }: { agent: AgentDemo; run: Run | undefi
     <section className="agent-panel">
       <h1>Agent preview</h1>
       <p>
-        <ShieldCheck /> Fictional Northwind sample · Live execution is disabled.
+        <ShieldCheck /> {agent.listenerHealth() === undefined && 'Browser-only offline demo · '}
+        Fictional Northwind sample · Live execution is disabled.
       </p>
       {(!run || run.decision || run.job.state === 'stopped') && (
-        <button onClick={() => agent.start(true)}>
+        <button disabled={!agent.canRun} onClick={() => agent.start(true)}>
           {run ? 'New local preview' : 'Start local preview'}
         </button>
       )}
@@ -192,7 +212,7 @@ export function AgentPanel({ agent, run }: { agent: AgentDemo; run: Run | undefi
         </p>
       )}
       {run?.job.state === 'stopped' && <p role="status">Local preview stopped</p>}
-      {run && request && !run.invalid && (
+      {agent.canRun && run && request && !run.invalid && (
         <ApprovalPreview
           job={run.job}
           request={request}
@@ -207,7 +227,10 @@ export function AgentPanel({ agent, run }: { agent: AgentDemo; run: Run | undefi
             {run.events.map((event) => (
               <li key={event.job_id + ':' + event.sequence}>
                 <strong>
-                  {event.sequence}. {labels[event.display_key] ?? event.display_key}
+                  {event.sequence}.{' '}
+                  {Object.hasOwn(labels, event.display_key)
+                    ? labels[event.display_key]
+                    : event.display_key}
                 </strong>
                 <code>{event.surface.tier}</code>
                 <span>
