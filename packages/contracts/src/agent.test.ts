@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import {
   acceptAgentStep,
   acceptStopReceipt,
-  consumeDecision,
+  consumeDecision as consume,
+  acceptEvent,
+  redirect,
+  computeApprovalDigest,
+  toStopCommand,
+  fromStopResponse,
+  type ApprovalLedger,
+  type AgentStepEvent,
   parse,
   schema,
   selectSurface,
@@ -36,7 +44,7 @@ const event = {
   revision: 2,
   sequence: 5,
   timestamp_utc: now,
-  step: "review",
+  step_id: "review",
   display_key: "agent.review",
   type: "proposed",
   surface: { tier: "structured_tool" },
@@ -49,7 +57,49 @@ const stop = {
   client_command_key: 3,
   requested_at_utc: now,
 };
-const receipt = { ...stop, halted: true, acknowledged_at_utc: now };
+const receipt = {
+  origin: stop.origin,
+  job_id: stop.job_id,
+  client_command_key: 3,
+  requested_at_utc: now,
+  requested_revision: 2,
+  resulting_revision: 3,
+  last_sequence: 6,
+  halted: true,
+  acknowledged_at_utc: now,
+};
+const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+function issue(snapshot: ApprovalRequest) {
+  const action_digest = computeApprovalDigest(snapshot);
+  const signature = sign(null, Buffer.from("pebble.approval.v1:" + action_digest), privateKey).toString(
+    "hex",
+  );
+  return { request: structuredClone(snapshot), action_digest, signature };
+}
+function ledger(record: unknown, used = new Set<string>()): ApprovalLedger {
+  return {
+    publicKey,
+    user_id: "owner",
+    workspace_id: "local",
+    account_id: "acct",
+    load: () => record,
+    claim(id) {
+      if (used.has(id)) return false;
+      used.add(id);
+      return true;
+    },
+  };
+}
+function consumeDecision(
+  active: Job,
+  issued: ApprovalRequest,
+  current: unknown,
+  data: unknown,
+  used: Set<string>,
+  time: string,
+) {
+  return consume(active, current, data, ledger(issue(issued), used), time);
+}
 const control = {
   app_id: "Editor",
   control_type: "Button",
@@ -210,8 +260,8 @@ test("routing never falls through a policy block or missing vision consent", () 
 });
 
 test("confirmed events preserve job-wide contiguous sequence and revision", () => {
-  for (const type of ["proposed", "awaiting_approval", "executing", "completed", "stopped", "failed"])
-    assert.equal(acceptAgentStep(job, { ...event, type }).last_sequence, 5);
+  const steps = new Map();
+  assert.equal(acceptAgentStep(job, event, steps).last_sequence, 5);
   for (const patch of [
     { sequence: 4 },
     { sequence: 6 },
@@ -219,8 +269,8 @@ test("confirmed events preserve job-wide contiguous sequence and revision", () =
     { job_id: "other" },
     { type: "approved" },
   ])
-    assert.throws(() => acceptAgentStep(job, { ...event, ...patch }));
-  assert.equal(acceptAgentStep(job, { ...event, type: "stopped" }).state, "stopped");
+    assert.throws(() => acceptAgentStep(job, { ...event, ...patch }, new Map()));
+  assert.throws(() => acceptAgentStep(job, { ...event, type: "executing" }, new Map()));
 });
 
 test("T07 every user stop fences further steps and approvals, including after reconnect", () => {
@@ -228,10 +278,10 @@ test("T07 every user stop fences further steps and approvals, including after re
     const pending = validateStop(job, { ...stop, origin }, 2);
     const halted = acceptStopReceipt(pending.job, pending.command, { ...receipt, origin });
     assert.equal(halted.state, "stopped");
-    assert.throws(() => acceptAgentStep(halted, event));
+    assert.throws(() => acceptAgentStep(halted, event, new Map()));
     assert.throws(() => consumeDecision(halted, request, request, decision, new Set(), now));
   }
-  assert.throws(() => acceptAgentStep({ ...job, state: "stopping" }, event));
+  assert.throws(() => acceptAgentStep({ ...job, state: "stopping" }, event, new Map()));
 });
 
 test("stale keys, mismatched receipts and user-originated global stops fail closed", () => {
@@ -259,7 +309,8 @@ test("stale keys, mismatched receipts and user-originated global stops fail clos
   assert.throws(() => parse("StopKillCommand", { ...emergency, origin: "workspace" }));
   const { job: pending, command } = validateStop(job, emergency, 2, "operator");
   assert.equal(
-    acceptStopReceipt(pending, command, { ...command, halted: true, acknowledged_at_utc: now }).state,
+    acceptStopReceipt(pending, command, { ...command, halted: true, acknowledged_at_utc: now }, "operator")
+      .state,
     "stopped",
   );
 });
@@ -296,5 +347,148 @@ test("a user cannot claim operator authority, and a pending stop fences decision
   const pending = validateStop(job, stop, 2);
   assert.equal(pending.job.state, "stopping");
   assert.throws(() => consumeDecision(pending.job, request, request, decision, new Set(), now));
-  assert.throws(() => acceptAgentStep(pending.job, event));
+  assert.throws(() => acceptAgentStep(pending.job, event, new Map()));
+});
+
+test("H1 late SSE, redirects and step events cannot release a pending Stop", () => {
+  const pending = validateStop(job, stop, 2).job;
+  for (const type of ["step_started", "queued", "resumed", "input_needed", "completed", "stopped"]) {
+    const late = parse("JobEvent", {
+      job_id: "demo",
+      revision: 2,
+      sequence: 5,
+      type,
+      timestamp_utc: now,
+      step: "review",
+      display_key: "review",
+    });
+    assert.throws(() => acceptEvent(pending, late));
+  }
+  assert.throws(() => redirect(pending, 2));
+  assert.throws(() => acceptAgentStep(pending, { ...event, type: "stopped" }, new Map()));
+  assert.throws(() => consumeDecision(pending, request, request, decision, new Set(), now));
+  assert.equal(pending.state, "stopping");
+});
+
+test("H2 ledger stop bridges revision 2 to 3 and adopts the committed cursor", () => {
+  const pending = validateStop(job, stop, 2);
+  assert.deepEqual(toStopCommand(stop), {
+    command: "stop",
+    command_key: "agent-stop:3",
+    expected_version: 2,
+  });
+  const result = { ...job, version: 3, state: "stopped", last_sequence: 6 };
+  assert.deepEqual(fromStopResponse(stop, result, now), receipt);
+  assert.deepEqual(acceptStopReceipt(pending.job, stop, receipt), result);
+  for (const patch of [
+    { job_id: "other" },
+    { requested_revision: 1 },
+    { resulting_revision: 1 },
+    { resulting_revision: 2 },
+    { resulting_revision: 4 },
+    { client_command_key: 4 },
+    { last_sequence: 3 },
+  ]) {
+    assert.throws(() => acceptStopReceipt(pending.job, stop, { ...receipt, ...patch }));
+  }
+  for (const patch of [{ job_id: "other" }, { state: "running" }, { version: 2 }])
+    assert.throws(() => fromStopResponse(stop, { ...result, ...patch }, now));
+});
+
+test("M1 every step transition is checked including terminal and excluded states", () => {
+  const legal: Record<string, string[]> = {
+    proposed: ["awaiting_approval", "executing", "blocked", "stopped", "failed"],
+    awaiting_approval: ["executing", "blocked", "stopped", "failed"],
+    executing: ["completed", "blocked", "stopped", "failed"],
+    blocked: [],
+    stopped: [],
+    failed: [],
+    completed: [],
+  };
+  for (const [before, allowed] of Object.entries(legal)) {
+    for (const after of Object.keys(legal)) {
+      const history = new Map<string, AgentStepEvent["type"]>();
+      let cursor = job;
+      function advance(type: string) {
+        cursor = acceptAgentStep(
+          cursor,
+          {
+            ...event,
+            sequence: cursor.last_sequence + 1,
+            type,
+            ...(type === "blocked" ? { reason: "excluded_action" } : {}),
+          },
+          history,
+        );
+      }
+      advance("proposed");
+      if (before === "completed") advance("executing");
+      if (before !== "proposed") advance(before);
+      if (allowed.includes(after)) advance(after);
+      else assert.throws(() => advance(after), before + " -> " + after);
+    }
+  }
+});
+
+test("step IDs are independent across interleaved steps and revisions", () => {
+  const steps = new Map();
+  const first = acceptAgentStep(job, event, steps);
+  const second = acceptAgentStep(first, { ...event, sequence: 6, step_id: "other" }, steps);
+  const third = acceptAgentStep(
+    second,
+    { ...event, sequence: 7, type: "blocked", reason: "excluded_action" },
+    steps,
+  );
+  assert.throws(() => acceptAgentStep(third, { ...event, sequence: 8, type: "executing" }, steps));
+  acceptAgentStep(third, { ...event, sequence: 8, step_id: "other", type: "executing" }, steps);
+  acceptAgentStep({ ...third, version: 3 }, { ...event, sequence: 8, revision: 3 }, steps);
+});
+
+test("H3/M2 canonical digest and pinned server signature prevent snapshot substitution", () => {
+  const record = issue(request);
+  // Independent Python hashlib/json test vector.
+  assert.equal(record.action_digest, "eab860472f6f6e71194c89461987a5d080dfe0f92cad5b1ab20c39ba4e6dd0bc");
+  const reordered = { ...request, target: { resource_id: "draft-5", tool: "mcp" } };
+  assert.equal(computeApprovalDigest(reordered), record.action_digest);
+  const changed = { ...request, proposed_effect: "Altered" };
+  const digest = computeApprovalDigest(changed);
+  assert.notEqual(digest, record.action_digest);
+  for (const forged of [
+    request,
+    undefined,
+    { request, action_digest: record.action_digest },
+    { ...record, action_digest: digest },
+    { ...record, signature: "0".repeat(128) },
+  ])
+    assert.throws(() => consume(job, request, decision, ledger(forged), now));
+  assert.throws(() =>
+    consume(job, changed, decision, ledger({ ...record, request: changed, action_digest: digest }), now),
+  );
+  assert.throws(() => consume(job, request, decision, { ...ledger(record), user_id: "elsewhere" }, now));
+  assert.throws(() =>
+    consume(
+      job,
+      request,
+      decision,
+      { ...ledger(record), publicKey: generateKeyPairSync("ed25519").publicKey },
+      now,
+    ),
+  );
+  const persisted = new Set<string>();
+  assert.equal(consume(job, reordered, decision, ledger(record, persisted), now), true);
+  assert.throws(() => consume(job, request, decision, ledger(record, persisted), now));
+});
+
+test("operator acknowledgement also requires an independent trusted channel", () => {
+  const global = {
+    origin: "operator_kill_switch",
+    scope: "global",
+    client_command_key: 4,
+    requested_at_utc: now,
+  };
+  const pending = validateStop(job, stop, 2);
+  assert.throws(() =>
+    acceptStopReceipt(pending.job, global, { ...global, halted: true, acknowledged_at_utc: now }),
+  );
+  assert.throws(() => toStopCommand(global));
 });

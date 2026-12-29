@@ -144,7 +144,7 @@ const AgentSurface = T.Union([
   }),
 ]);
 const envelope = {
-  ...scoped, sequence: positive, timestamp_utc: utc, step: id, display_key: id,
+  ...scoped, sequence: positive, timestamp_utc: utc, step_id: id, display_key: id,
   surface: ref("AgentSurface", AgentSurface),
   untrusted_sources: T.Array(choices("screen", "email", "web", "vision"), { uniqueItems: true, maxItems: 4 }),
 };
@@ -185,21 +185,30 @@ const ApprovalRequest = T.Union([
   record({ ...intent, risk_class: T.Literal("external_send"), action: choices("send_email", "send_invite", "share_resource") }),
   record({ ...intent, risk_class: T.Literal("destructive_file_or_system"), action: T.Literal("delete_single_file") }),
 ]);
+const ApprovalRecord = record({
+  request: ref("ApprovalRequest", ApprovalRequest),
+  action_digest: intent.inputs_hash,
+  signature: T.String({ pattern: "^[a-f0-9]{128}(?![\\s\\S])" }),
+});
 const ApprovalDecision = record({
   ...binding, decision: choices("approve", "reject"), decided_at_utc: utc,
 });
 
 const command = { client_command_key: positive, requested_at_utc: utc };
-const jobStop = {
+const jobCommand = {
   ...command, origin: choices("workspace", "companion_launcher", "native_tray", "global_shortcut"),
-  job_id: id, job_revision: positive,
+  job_id: id,
 };
+const jobStop = { ...jobCommand, job_revision: positive };
 const operatorStop = {
   ...command, origin: T.Literal("operator_kill_switch"), scope: T.Literal("global"),
 };
 const halt = { halted: T.Literal(true), acknowledged_at_utc: utc };
 const StopKillCommand = T.Union([record(jobStop), record(operatorStop)]);
-const StopKillReceipt = T.Union([record({ ...jobStop, ...halt }), record({ ...operatorStop, ...halt })]);
+const StopKillReceipt = T.Union([record({
+  ...jobCommand, ...halt, requested_revision: positive, resulting_revision: positive,
+  last_sequence: positive,
+}), record({ ...operatorStop, ...halt })]);
 
 export type AgentSurfaceTier = Static<typeof AgentSurfaceTier>;
 export type AgentSurface = Static<typeof AgentSurface>;
@@ -207,6 +216,7 @@ export type AgentStepEvent = Static<typeof AgentStepEvent>;
 export type ActionRiskClass = Static<typeof ActionRiskClass>;
 export type ApprovalTarget = Static<typeof ApprovalTarget>;
 export type ApprovalRequest = Static<typeof ApprovalRequest>;
+export type ApprovalRecord = Static<typeof ApprovalRecord>;
 export type ApprovalDecision = Static<typeof ApprovalDecision>;
 export type StopKillCommand = Static<typeof StopKillCommand>;
 export type StopKillReceipt = Static<typeof StopKillReceipt>;
@@ -216,7 +226,7 @@ export const definitions = {
   UIATarget, VariableSlot, UIAStep, Playbook, DryRunPreview,
   JobState, Job, JobEvent, TimingEvent, Evidence, Meeting, PrivateDraft, MeetingBrief, Scenario,
   AgentSurfaceTier, AgentSurface, AgentStepEvent, ActionRiskClass, ApprovalTarget,
-  ApprovalRequest, ApprovalDecision, StopKillCommand, StopKillReceipt,
+  ApprovalRequest, ApprovalRecord, ApprovalDecision, StopKillCommand, StopKillReceipt,
 };
 export type JobState = Static<typeof JobState>;
 export type Job = Static<typeof Job>;

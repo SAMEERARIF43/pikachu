@@ -1138,7 +1138,7 @@
             "revision",
             "sequence",
             "timestamp_utc",
-            "step",
+            "step_id",
             "display_key",
             "surface",
             "untrusted_sources",
@@ -1164,7 +1164,7 @@
               "pattern": "Z$",
               "type": "string"
             },
-            "step": {
+            "step_id": {
               "pattern": "^[a-zA-Z0-9._-]+$",
               "type": "string"
             },
@@ -1210,7 +1210,7 @@
             "revision",
             "sequence",
             "timestamp_utc",
-            "step",
+            "step_id",
             "display_key",
             "surface",
             "untrusted_sources",
@@ -1237,7 +1237,7 @@
               "pattern": "Z$",
               "type": "string"
             },
-            "step": {
+            "step_id": {
               "pattern": "^[a-zA-Z0-9._-]+$",
               "type": "string"
             },
@@ -1491,6 +1491,28 @@
         }
       ]
     },
+    "ApprovalRecord": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "request",
+        "action_digest",
+        "signature"
+      ],
+      "properties": {
+        "request": {
+          "$ref": "#/definitions/ApprovalRequest"
+        },
+        "action_digest": {
+          "pattern": "^[a-f0-9]{64}(?![\\s\\S])",
+          "type": "string"
+        },
+        "signature": {
+          "pattern": "^[a-f0-9]{128}(?![\\s\\S])",
+          "type": "string"
+        }
+      }
+    },
     "ApprovalDecision": {
       "additionalProperties": false,
       "type": "object",
@@ -1614,9 +1636,11 @@
             "requested_at_utc",
             "origin",
             "job_id",
-            "job_revision",
             "halted",
-            "acknowledged_at_utc"
+            "acknowledged_at_utc",
+            "requested_revision",
+            "resulting_revision",
+            "last_sequence"
           ],
           "properties": {
             "client_command_key": {
@@ -1642,11 +1666,6 @@
               "pattern": "^[a-zA-Z0-9._-]+$",
               "type": "string"
             },
-            "job_revision": {
-              "minimum": 1,
-              "maximum": 9007199254740991,
-              "type": "integer"
-            },
             "halted": {
               "const": true,
               "type": "boolean"
@@ -1655,6 +1674,21 @@
               "format": "date-time",
               "pattern": "Z$",
               "type": "string"
+            },
+            "requested_revision": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "resulting_revision": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "last_sequence": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
             }
           }
         },
@@ -1762,6 +1796,9 @@
     },
     {
       "$ref": "#/definitions/ApprovalRequest"
+    },
+    {
+      "$ref": "#/definitions/ApprovalRecord"
     },
     {
       "$ref": "#/definitions/ApprovalDecision"
