@@ -178,7 +178,7 @@ impl Session {
             return None;
         }
         let id = NEXT
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
             .ok()?;
         self.0 = Some(id);
         self.0
