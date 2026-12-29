@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import { Detail } from './Detail'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Job, JobEvent } from '@pikachu/contracts'
+import { ApiError } from './api'
 import { ApiRunner } from './apiRunner'
 import { samples } from './samples'
 
@@ -258,6 +259,107 @@ it('preempts a pending change and ignores its late receipt', async () => {
   expect(server.commands.map((c) => c.command)).toEqual(['stop'])
   expect(task.job.state).toBe('stopped')
   expect(task.remote?.stopFence).toBeUndefined()
+})
+
+it.each([
+  ['partial', 'change', 'Change to Alpine'],
+  ['partial', 'retry', 'Retry job'],
+  ['failed', 'change', 'Change to Alpine'],
+  ['failed', 'retry', 'Retry job'],
+  ['partial', 'calendar_only', 'Finish with calendar only'],
+  ['queued', 'change', 'Change to Alpine'],
+  ['running', 'change', 'Change to Alpine'],
+  ['running', 'pause', 'Pause'],
+  ['paused', 'change', 'Change to Alpine'],
+  ['paused', 'resume', 'Resume'],
+  ['needs_input', 'change', 'Change to Alpine'],
+  ['needs_input', 'clarify', /Northwind review/],
+] as const)('keeps Stop usable from %s during delayed %s', async (state, command, label) => {
+  const server = mockService()
+  const live = command === 'calendar_only'
+  const runner = new ApiRunner({ ...config, live })
+  cleanups.add(runner.start())
+  const task = runner.submit('standard', 'pending-restart')
+  await wait(() => expect(server.cursors).toHaveLength(1))
+  task.job.state = state
+  task.remote!.controls = live ? ['retry'] : [command]
+  if (command === 'clarify') task.remote!.choices = ['northwind', 'alpine']
+  if (live) task.brief = samples['revoked-gmail'].expected.brief!
+
+  // The server advanced before the original command's response reached the UI.
+  let release!: (receipt: Job) => void
+  const late = new Promise<Job>((resolve) => {
+    release = resolve
+  })
+  const send = vi
+    .spyOn(runner.workspace, 'command')
+    .mockReturnValueOnce(late)
+    .mockRejectedValueOnce(new ApiError(409, ''))
+  const detail = () => createElement(Detail, { runner, task })
+  const ui = render(detail())
+  const button = (name: string | RegExp) => screen.getByRole('button', { name })
+  if (state === 'partial' || state === 'failed')
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+  fireEvent.click(button(label))
+  expect(task.remote?.pending?.command).toBe(command)
+  ui.rerender(detail())
+  const stop = button('Stop')
+  expect(stop).toBeVisible()
+  expect(stop).toBeEnabled()
+  Object.assign(server.job, { version: 2, state: 'running', last_sequence: 3 })
+  fireEvent.click(stop)
+  expect(send.mock.calls[0]![2].aborted).toBe(true)
+  const fence = task.remote?.stopFence
+  expect(fence).toMatchObject({ command: 'stop', expected_version: 1 })
+  expect(send.mock.calls[1]![1]).toEqual(fence)
+  await wait(() => expect(runner.canReviewStop(task)).toBe(true))
+
+  // Even a newer receipt that would pass the snapshot cursor check must be ignored.
+  release({ ...server.job, version: 3, state: 'queued', last_sequence: 4 })
+  await late
+  ui.rerender(detail())
+  expect(task.remote?.stopFence).toBe(fence)
+  expect(task.job).toMatchObject({ state: 'running', version: 2, last_sequence: 3 })
+  expect(screen.getByText(/Stop pending confirmation/)).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: /Pause|Change|Retry job|Finish with calendar/ }),
+  ).toBeNull()
+  expect(send).toHaveBeenCalledTimes(2)
+
+  Object.assign(server.job, { version: 3, state: 'stopped', last_sequence: 5 })
+  send.mockResolvedValueOnce({ ...server.job })
+  fireEvent.click(button('Stop revision 2'))
+  expect(send.mock.calls[2]![1]).toMatchObject({ command: 'stop', expected_version: 2 })
+  expect(send.mock.calls[2]![1].command_key).not.toBe(fence!.command_key)
+  await wait(() => expect(task.job.state).toBe('stopped'))
+  expect(task.remote?.stopFence).toBeUndefined()
+})
+
+it('keeps emergency Stop available if recovery is blocked during a restart', async () => {
+  const server = mockService()
+  const { runner } = open()
+  const task = runner.submit('standard', 'blocked-restart')
+  await wait(() => expect(server.cursors).toHaveLength(1))
+  task.job.state = 'failed'
+  task.remote!.controls = ['retry']
+  const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('Storage full', 'QuotaExceededError')
+  })
+  try {
+    runner.send(task, 'retry')
+    expect(runner.recoveryBlocked).toBe(true)
+    server.setOffline(true)
+    const ui = render(createElement(Detail, { runner, task }))
+    fireEvent.click(screen.getByRole('button', { name: 'Attempt Stop' }))
+    await wait(() => expect(task.remote?.error).toMatch(/Stop not confirmed/))
+    ui.rerender(createElement(Detail, { runner, task }))
+    expect(screen.getByRole('button', { name: 'Retry Stop' })).toBeEnabled()
+    expect(server.commands).toEqual([
+      expect.objectContaining({ command: 'stop', expected_version: 1 }),
+    ])
+  } finally {
+    storage.mockRestore()
+  }
 })
 
 it('keeps rejected Stop fenced across running snapshots, redirects and reopen until explicit review', async () => {

@@ -327,11 +327,13 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
   }
   if (blocked && fence && !task.remote?.pending)
     return <p role="alert">Stop is unconfirmed. Recovery is paused. Contact support to review the job.</p>
+  // A restart may already be queued while the last confirmed state still looks terminal.
+  const pendingRecovery = (state === 'partial' || state === 'failed') && !!task.remote?.pending
   const emergencyStop =
     blocked &&
     runner instanceof ApiRunner &&
     task.remote?.submitted &&
-    !['completed', 'failed', 'partial', 'stopped'].includes(state)
+    (pendingRecovery || !['completed', 'failed', 'partial', 'stopped'].includes(state))
   return (
     <>
       {runner instanceof ApiRunner && task.remote && (
@@ -449,7 +451,7 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
         )}
         {!blocked &&
           task.remote?.pending?.command !== 'stop' &&
-          ['queued', 'sending', 'needs_input', 'running', 'paused'].includes(state) && (
+          (pendingRecovery || ['queued', 'sending', 'needs_input', 'running', 'paused'].includes(state)) && (
             <button onClick={() => runner.stop(task)}>
               <Square />
               Stop
