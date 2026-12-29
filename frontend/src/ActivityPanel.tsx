@@ -75,6 +75,18 @@ export function ActivityPanel({
     return control()
   }
 
+  useEffect(() => {
+    function onTrayStop() {
+      // The native latch is already set. Abort polls and any pending submission here too.
+      samples.current?.abort()
+      samples.current = null
+      setRunning(false)
+      setProject('')
+    }
+    window.addEventListener('pebble:tray-halt', onTrayStop)
+    return () => window.removeEventListener('pebble:tray-halt', onTrayStop)
+  }, [])
+
   function start(client: ActivityClient, generation: string) {
     const controller = new AbortController()
     samples.current = controller

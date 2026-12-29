@@ -456,6 +456,8 @@ export class ApiRunner extends SampleRunner {
     )
   }
   private update(t: Task, j: Job) {
+    if ((t.job.state === 'stopping' && !['stopping', 'stopped'].includes(j.state)) ||
+        (t.job.state === 'stopped' && j.state !== 'stopped')) throw Error('Job stopped')
     const r = t.remote!
     if (
       r.submitted &&
@@ -506,6 +508,10 @@ export class ApiRunner extends SampleRunner {
   private consume(t: Task, event: JobEvent) {
     const r = t.remote!
     if (event.sequence <= r.cursor) return
+    // A newer queued revision must not bypass acceptEvent via the redirect path.
+    if (event.sequence > t.job.last_sequence &&
+        (r.pending?.command === 'stop' || ['stopping', 'stopped'].includes(t.job.state)))
+      throw new ApiError(409, '')
     if (event.revision < t.job.version) {
       if (event.sequence === r.cursor + 1 && event.sequence <= t.job.last_sequence)
         r.cursor = event.sequence
