@@ -1,12 +1,21 @@
 """Rolling summaries of consented minute intervals in the local account ledger."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from .db import Interval
+from .limits import bound
+
+
+def oldest_day(now):
+    # Keep today and N previous local calendar days. Never split a daily recap.
+    days = bound("PEBBLE_ACTIVITY_RETENTION_DAYS")
+    if not days:
+        return None
+    return (datetime.fromtimestamp(now).date() - timedelta(days=days)).isoformat()
 
 
 class CategoryUsage(BaseModel):
@@ -38,6 +47,8 @@ def rolling_summary(session, owner, now, hours) -> ActivitySummary:
         .group_by(Interval.kind)
         .order_by(Interval.kind)
     )
+    if cutoff := oldest_day(now):
+        query = query.where(Interval.day >= cutoff)
     seconds = {kind: count * 60 for kind, count in session.execute(query)}
     idle = seconds.pop("afk", 0)
     return ActivitySummary(

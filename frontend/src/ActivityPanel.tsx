@@ -179,8 +179,8 @@ export function ActivityPanel({
         await reset
         const latest = await api.controls()
         if (!mounted.current) return
-        // DELETE resets shared consent. Never knowingly clear an existing pause.
-        if (latest.paused || settings?.paused) {
+        // A pause can race this read. Only delete against a server that preserves it atomically.
+        if (latest.preserves_pause_on_delete !== true) {
           setSettings(latest)
           setError('Deletion blocked. The local API cannot preserve Privacy Pause during deletion.')
           return
@@ -332,7 +332,7 @@ export function ActivityPanel({
                 Mute Microphone
               </button>
             )}
-            {visible && voice.canEnable && settings && !settings.paused && !busy && !retry && (
+            {visible && voice.canEnable && settings && !settings.blocked && !settings.paused && !busy && !retry && (
               <button onClick={() => void voice.send('enable')}>Enable voice</button>
             )}
             {visible && (voice.active || voice.muted) && !voice.pending && (
@@ -372,14 +372,12 @@ export function ActivityPanel({
                         </select>
                       </label>
                     )}
-                    {!settings.enabled && settings.paused && (
+                    {!settings.enabled && settings.paused && !settings.blocked && (
                       <button onClick={() => update({ paused: false })}>End Privacy Pause</button>
                     )}
                     {!running && (settings.enabled || !settings.paused) && (
                       <button
-                        disabled={
-                          !apps || (settings.blocked && settings.enabled && !settings.paused)
-                        }
+                        disabled={!apps || settings.blocked}
                         onClick={() => update({ enabled: true, paused: false })}
                       >
                         {!settings.enabled

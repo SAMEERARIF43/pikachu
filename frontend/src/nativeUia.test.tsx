@@ -24,7 +24,7 @@ const mount = () => render(<PlaybooksPanel connection={connection} onSelect={vi.
 let policy: Record<string, unknown>
 let writes: string[]
 beforeEach(() => {
-  policy = { enabled: true, paused: false, labels: false, generation }
+  policy = { enabled: true, paused: false, labels: false, generation, kill_switch: false }
   writes = []
   vi.mocked(isTauri).mockReturnValue(true)
   ipc.mockImplementation(async (command) => {
@@ -111,6 +111,7 @@ it.each([
   { paused: true },
   { generation: 'b'.repeat(32) },
   { kill_switch: true },
+  { kill_switch: undefined },
   { enabled: false },
 ])('revokes captures on %j', async (change) => {
   await begin()

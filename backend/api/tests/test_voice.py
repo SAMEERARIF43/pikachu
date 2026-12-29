@@ -382,3 +382,27 @@ async def test_mic_wipes_device_block(monkeypatch, overflow):
     assert not any(raw)
     mic.close()
     assert mic.read() is None
+
+
+async def test_mute_during_initial_privacy_check(rig, monkeypatch):
+    from src import voice
+
+    entered = Event()
+    release = Event()
+    original = voice.check_privacy
+
+    def delayed_check(session, owner):
+        entered.set()
+        release.wait(3)
+        original(session, owner)
+
+    monkeypatch.setattr(voice, "check_privacy", delayed_check)
+    rig.voice.factory = lambda: pytest.fail("opened microphone after mute")
+    starting = asyncio.create_task(rig.client.post(ROOT + "/enable"))
+    await wait_for(entered.is_set)
+    try:
+        assert (await rig.client.post(ROOT + "/mute")).json()["state"] == "muted"
+    finally:
+        release.set()
+        assert (await starting).json()["state"] == "muted"
+    assert not jobs(rig)

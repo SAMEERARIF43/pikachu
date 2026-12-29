@@ -15,7 +15,10 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 const connection = { base: 'http://127.0.0.1:8000', token: 'fixture', scope: 'test' }
-const settings = { enabled: true, paused: false, labels: false, generation: 'a'.repeat(32) }
+const settings = {
+  enabled: true, paused: false, labels: false, generation: 'a'.repeat(32),
+  kill_switch: false, preserves_pause_on_delete: true,
+}
 function serve(change: (request: RequestInit) => Promise<Response>) {
   const api = vi.fn(async (url: string, request: RequestInit) => {
     if (url.endsWith('/voice/mute')) return Response.json({ state: 'muted', available: true })
@@ -233,7 +236,7 @@ it.each([403, 503])('refreshes consent after HTTP %i without sampling again', as
   expect(invoke).toHaveBeenLastCalledWith('watch_control', { generation: null, labels: false })
 })
 
-it.each([{ capture_allowed: false }, { kill_switch: true }, { capture_disabled: true }])(
+it.each([{ capture_allowed: false }, { kill_switch: true }, { kill_switch: undefined }, { capture_disabled: true }])(
   'checks effective policy before polling native capture %o', async (flag) => {
     const { ActivityClient } = await import('./activity')
     const fetcher = vi.fn(async () => Response.json({ ...settings, ...flag }))
@@ -245,10 +248,10 @@ it.each([{ capture_allowed: false }, { kill_switch: true }, { capture_disabled: 
   },
 )
 
-it('blocks deletion when another client paused after the panel opened', async () => {
+it('blocks deletion on legacy servers that could clear a concurrent pause', async () => {
   let paused = false
   const fetcher = vi.fn(async (url: string, _req: RequestInit) =>
-    Response.json(url.endsWith('/activity') ? { ...settings, paused } : []),
+    Response.json(url.endsWith('/activity') ? { ...settings, paused, preserves_pause_on_delete: undefined } : []),
   )
   vi.stubGlobal('fetch', fetcher)
   render(<ActivityPanel connection={connection} />)
@@ -257,6 +260,24 @@ it('blocks deletion when another client paused after the panel opened', async ()
   fireEvent.click(screen.getByText('Confirm deletion'))
   await screen.findByText(/Deletion blocked/)
   expect(fetcher.mock.calls.every(([, req]) => req.method === 'GET')).toBe(true)
+})
+
+it('allows confirmed deletion without resuming a paused workspace', async () => {
+  let current = { ...settings, paused: true }
+  const fetcher = vi.fn(async (url: string, req: RequestInit) => {
+    if (req.method === 'DELETE') {
+      current = { ...current, enabled: false, generation: 'd'.repeat(32) }
+      return new Response(null, { status: 204 })
+    }
+    return Response.json(url.endsWith('/activity') ? current : [])
+  })
+  vi.stubGlobal('fetch', fetcher)
+  render(<ActivityPanel connection={connection} />)
+  fireEvent.click(await screen.findByText('Delete activity history'))
+  fireEvent.click(screen.getByText('Confirm deletion'))
+  await screen.findByText('End Privacy Pause')
+  expect(fetcher.mock.calls.filter(([, req]) => req.method !== 'GET').map(([, req]) => req.method))
+    .toEqual(['DELETE'])
 })
 
 it('requests server pause even if the native reset fails', async () => {
@@ -322,6 +343,17 @@ it('mutes immediately with Privacy Pause and presents typed category summaries',
   expect(fetcher.mock.calls.some(([url]) => url.endsWith('/voice/mute'))).toBe(true)
   await screen.findByText('Privacy Pause confirmed')
   expect(onSignal).toHaveBeenCalledWith('tracking-paused')
+  expect(screen.queryByText('Enable voice')).toBeNull()
+})
+
+it('hides voice enablement under the operator switch even when models are available', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('/voice')) return Response.json({ state: 'off', available: true })
+    return Response.json(url.endsWith('/activity') ? { ...settings, kill_switch: true } : [])
+  }))
+  render(<ActivityPanel connection={connection} />)
+  await screen.findByText('Voice off')
+  await screen.findByText('Delete activity history')
   expect(screen.queryByText('Enable voice')).toBeNull()
 })
 

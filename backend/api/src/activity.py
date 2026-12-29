@@ -12,7 +12,7 @@ from .audit import audit
 from .db import Interval, Recap, Tracking, uid
 from .limits import blocked, require_enabled
 from .protocol import Problem
-from .summary_service import ActivitySummary, rolling_summary
+from .summary_service import ActivitySummary, oldest_day, rolling_summary
 
 
 def now_seconds():
@@ -72,13 +72,13 @@ def safe_label(sample):
 
 
 def settings(row):
-    if row is None:
-        return {"enabled": False, "paused": False, "labels": False, "generation": None}
     return {
-        "enabled": row.enabled,
-        "paused": row.paused,
-        "labels": row.labels,
-        "generation": row.generation,
+        "enabled": row.enabled if row else False,
+        "paused": row.paused if row else False,
+        "labels": row.labels if row else False,
+        "generation": row.generation if row else None,
+        "kill_switch": blocked(),
+        "preserves_pause_on_delete": True,
     }
 
 
@@ -154,7 +154,7 @@ def activity_routes(app, db):
         with db.write() as session:
             key = scope(request)
             row = session.get(Tracking, key)
-            if body.enabled or body.labels or (body.paused is False and body.enabled is not False):
+            if body.enabled or body.labels or body.paused is False:
                 require_enabled()
                 if body.generation != (row.generation if row else None):
                     raise Problem(409, "Activity controls changed.", "Reload before opting in.")
@@ -181,6 +181,8 @@ def activity_routes(app, db):
                 .filter_by(**scope(request))
                 .order_by(Interval.start)
             )
+            if cutoff := oldest_day(now_seconds()):
+                query = query.where(Interval.day >= cutoff)
             return [dict(row) for row in session.execute(query).mappings()]
 
     @router.get("/v1/activity/recaps")
@@ -191,34 +193,36 @@ def activity_routes(app, db):
                 .filter_by(**scope(request))
                 .order_by(Recap.day)
             )
+            if cutoff := oldest_day(now_seconds()):
+                query = query.where(Recap.day >= cutoff)
             return [dict(row) for row in session.execute(query).mappings()]
 
     @router.delete("/v1/activity", status_code=204)
     def clear_activity(request: Request):
         with db.write() as session:
+            key = scope(request)
+            row = session.get(Tracking, key)
             for table in (Interval, Recap):
-                session.execute(delete(table).filter_by(**scope(request)))
-            # Retain only an off-state revision to fence delayed initial opt-ins.
-            session.merge(
-                Tracking(
-                    **scope(request),
-                    enabled=False,
-                    paused=False,
-                    labels=False,
-                    generation=uid(),
-                    since=0,
-                )
-            )
+                session.execute(delete(table).filter_by(**key))
+            # Pause also governs voice and teaching. Only an explicit resume clears it.
+            if row is None:
+                row = Tracking(**key)
+                session.add(row)
+            row.enabled = row.labels = False
+            row.generation = uid()
+            row.since = 0
         return Response(status_code=204)
 
     app.include_router(router)
 
 
 def recap_due(db):
-    if not db.sqlite or blocked():
+    if not db.sqlite:
         return
+    now = now_seconds()
+    cutoff = oldest_day(now)
     # Allow a minute for the last complete bucket before closing the local day.
-    before = local_day(now_seconds() - 60)
+    before = local_day(now - 60)
     group = (Interval.user_id, Interval.workspace_id, Interval.day)
     done = (
         select(Recap)
@@ -243,6 +247,11 @@ def recap_due(db):
     )
     # Keep aggregation and insert in the same serialized transaction as deletion.
     with db.write() as session:
+        # Worker maintenance applies the same age limit to each account, even
+        # when paused. The operator switch must never prevent privacy cleanup.
+        if cutoff:
+            for table in (Interval, Recap):
+                session.execute(delete(table).where(table.day < cutoff))
         if blocked():
             return
         rows = session.execute(pending).all()

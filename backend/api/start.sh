@@ -1,24 +1,16 @@
 #!/usr/bin/env bash
-# Start the Pebble FastAPI backend.
-# Run from: /home/am_fasih/AI_PET/pikachu/backend/api/
+set +x
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR"
-
-if [ ! -d ".venv" ]; then
-  echo "Error: .venv not found at $SCRIPT_DIR/.venv"
-  echo "Create it first: python3 -m venv .venv && source .venv/bin/activate && pip install -e ."
-  exit 1
+cd -- "$(dirname -- "$0")"
+if [[ -z ${PEBBLE_SESSIONS:-} ]]; then
+    echo 'Configure PEBBLE_SESSIONS privately before starting the API.' >&2
+    exit 1
+fi
+if [[ ! -x .venv/bin/python ]]; then
+    echo 'Run uv sync --locked in backend/api first.' >&2
+    exit 1
 fi
 
-source .venv/bin/activate
-
-export PEBBLE_SESSIONS="${PEBBLE_SESSIONS:-'{\"dev-local-token-00000000000000000000000\":[\"local-user\",\"local-workspace\"]}'}"
-
-echo "Starting Pebble FastAPI backend on http://127.0.0.1:8000"
-echo "Working directory: $(pwd)"
-echo "PEBBLE_SESSIONS: $PEBBLE_SESSIONS"
-echo ""
-
-uvicorn src.main:app --reload --host 127.0.0.1 --port 8000
+exec .venv/bin/python -m uvicorn src.api:create_app --factory \
+    --host 127.0.0.1 --port 8000 --no-access-log
