@@ -468,3 +468,20 @@ it('keeps confirmed voice policy when only activity history is unavailable', asy
   await screen.findByText(/History unavailable/)
   expect(screen.getByText('Enable voice')).toBeEnabled()
 })
+
+it('discards a pre-stop watcher start even when consent returns after tray acknowledgement', async () => {
+  let complete!: (response: Response) => void
+  const consent = vi.fn(() => new Promise<Response>((resolve) => { complete = resolve }))
+  serve(consent)
+  await screen.findByText(/Take breaks/)
+  fireEvent.change(screen.getByLabelText('Allowed apps'), { target: { value: 'notepad' } })
+  fireEvent.click(screen.getByText('Start local watcher'))
+  await waitFor(() => expect(consent).toHaveBeenCalledOnce())
+  fireEvent(window, new Event('pebble:tray-halt'))
+  const generation = 'b'.repeat(32)
+  complete(Response.json({ ...settings, generation }))
+  await waitFor(() => expect(screen.queryByText(/Waiting for confirmation/)).toBeNull())
+  expect(invoke).not.toHaveBeenCalledWith('watch_control', expect.objectContaining({ generation }))
+  expect(invoke).not.toHaveBeenCalledWith('watch_sample', expect.anything())
+  expect(screen.getByText('Local capture off')).toBeVisible()
+})

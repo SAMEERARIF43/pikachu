@@ -8,6 +8,8 @@
     "allow-configure-pet",
     "allow-watch-control",
     "allow-watch-sample",
+    "allow-stop-status",
+    "allow-acknowledge-stop",
     "allow-teach-start",
     "allow-teach-stop",
     "allow-teach-capture",

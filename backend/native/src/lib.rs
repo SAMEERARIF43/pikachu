@@ -316,6 +316,8 @@ pub fn run() {
             pet_mask,
             watcher::watch_control,
             watcher::watch_sample,
+            emergency::stop_status,
+            emergency::acknowledge_stop,
             teaching::teach_start,
             teaching::teach_stop,
             teaching::teach_capture,
@@ -352,8 +354,9 @@ pub fn run() {
                     "emergency-stop" => {
                         let state = app.state::<Mutex<watcher::Watcher>>();
                         // Revoke and latch before notifying windows, even after a panic.
-                        let record = state.lock().unwrap_or_else(|e| e.into_inner()).emergency_stop();
-                        let _ = app.emit(emergency::EVENT, record);
+                        state.lock().unwrap_or_else(|e| e.into_inner()).emergency_stop();
+                        // Event listeners are not an ACL boundary. Only IPC can read the record.
+                        let _ = app.emit_to("main", emergency::EVENT, "check_status");
                     }
                     "quit" => app.exit(0),
                     "visibility" => {

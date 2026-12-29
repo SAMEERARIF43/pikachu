@@ -60,8 +60,6 @@ impl Watcher {
         self.stop.as_ref()
     }
 
-    // Rust-only until a workspace permission and the backend receipt flow are reviewed.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn acknowledge_stop(&mut self, generation: u64) -> bool {
         self.stop.as_mut().is_some_and(|stop| stop.acknowledge(generation))
     }
@@ -510,6 +508,7 @@ mod tests {
         }));
         assert!(latest.requested_at_utc.ends_with('Z'));
         assert!(watcher.acknowledge_stop(id));
+        assert!(!watcher.acknowledge_stop(id));
         assert!(watcher.stop_status().unwrap().acknowledged);
         assert!(!watcher.emergency_stop().acknowledged);
         assert!(!watcher.acknowledge_stop(id));

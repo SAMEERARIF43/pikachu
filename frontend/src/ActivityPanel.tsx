@@ -35,6 +35,7 @@ export function ActivityPanel({
   const locked = useRef(false)
   const mounted = useRef(false)
   const read = useRef(0)
+  const trayEpoch = useRef(0)
 
   const [duplicate, setDuplicate] = useState(false)
   const voice = useVoice(connection, visible)
@@ -77,7 +78,8 @@ export function ActivityPanel({
 
   useEffect(() => {
     function onTrayStop() {
-      // The native latch is already set. Abort polls and any pending submission here too.
+      // Invalidates pending starts even if the user acknowledges before consent returns.
+      trayEpoch.current++
       samples.current?.abort()
       samples.current = null
       setRunning(false)
@@ -188,6 +190,7 @@ export function ActivityPanel({
   async function update(change: Changes | 'delete', selected = project) {
     if (!api || locked.current) return
     locked.current = true
+    const epoch = trayEpoch.current
     read.current++
     setConfirm(false)
     setError('')
@@ -228,14 +231,15 @@ export function ActivityPanel({
         setSettings(await api.controls())
       } else {
         await reset
-        if (!mounted.current) return
+        if (!mounted.current || epoch !== trayEpoch.current) return
         const next = await api.controls(change, settings?.generation)
         if (!mounted.current) return
         setSettings(next)
+        if (epoch !== trayEpoch.current) return
         setProject(next.labels && !next.paused ? selected : '')
         if (!next.blocked && next.enabled && !next.paused && next.generation) {
           const supported = await control(next.generation, next.labels, selected, apps)
-          if (!mounted.current) return
+          if (!mounted.current || epoch !== trayEpoch.current) return
           if (supported) start(api, next.generation)
           else setError('Native capture unavailable. Use the Windows desktop app.')
         }
