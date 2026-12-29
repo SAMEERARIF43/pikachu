@@ -290,7 +290,14 @@ export class SampleRunner {
     if (!['sending', 'queued', 'running', 'paused', 'needs_input'].includes(task.job.state)) return
     task.plan = []
     emit(task, { type: 'stopping', step: 'control', display_key: 'Stopping' })
-    emit(task, { type: 'stopped', step: 'control', display_key: 'Stopped' })
+    // Only the local runner can confirm its own cancellation. Ordinary events
+    // cannot advance a stopping job, even if they claim it has stopped.
+    const sequence = task.job.last_sequence + 1
+    task.events.push(parse('JobEvent', {
+      job_id: task.job.job_id, revision: task.job.version, sequence,
+      timestamp_utc: new Date().toISOString(), type: 'stopped', step: 'control', display_key: 'Stopped',
+    }))
+    task.job = parse('Job', { ...task.job, state: 'stopped', last_sequence: sequence })
     this.release(task)
   }
 

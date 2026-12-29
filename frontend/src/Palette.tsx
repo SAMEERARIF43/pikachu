@@ -3,7 +3,11 @@ import { Search, CornerDownLeft } from 'lucide-react'
 
 export type Action = { label: string; run: () => void }
 
-export function Palette({ actions, close }: { actions: Action[]; close: () => void }) {
+export function Palette({ actions, close, children }: {
+  actions: Action[]
+  close: () => void
+  children?: React.ReactNode
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [query, filter] = useState('')
   const [index, select] = useState(0)
@@ -32,6 +36,7 @@ export function Palette({ actions, close }: { actions: Action[]; close: () => vo
         if (e.target === dialog.current) close()
       }}
     >
+      {children}
       <div className="search">
         <Search />
         <input

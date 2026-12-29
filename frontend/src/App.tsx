@@ -31,6 +31,7 @@ import {
   Sprout,
   X,
 } from 'lucide-react'
+import { useAgent, AgentPanel, AgentBar } from './AgentPanel'
 import { PlaybooksPanel } from './PlaybooksPanel'
 import type { Playbook } from './contracts'
 import { Palette, type Action } from './Palette'
@@ -51,7 +52,7 @@ import { titles, samples, steps, type Sample } from './samples'
 
 const tabs = ['Active', 'Needs attention', 'History'] as const
 type Tab = (typeof tabs)[number]
-type Page = 'playbooks' | 'tracking' | 'welcome' | 'launcher' | 'activity' | 'detail' | 'settings'
+type Page = 'agent' | 'playbooks' | 'tracking' | 'welcome' | 'launcher' | 'activity' | 'detail' | 'settings'
 const icons = {
   standard: CalendarDays,
   'ambiguous-meeting': CircleHelp,
@@ -207,10 +208,14 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
   const attention = all.filter((t) => group(t) === 'Needs attention')
   const [micRisk, setMicRisk] = useState(false)
   const [signal, setSignal] = useState<Signal>()
+  const preview = useAgent(() => openPalette(false))
+  const agentState = preview.run?.job.state
+  const states = [...active, ...attention].map((t) =>
+    unverifiedCompletion(t) ? (t.remote?.error ? 'failed' : 'queued') : t.job.state,
+  )
+  if (agentState && !['completed', 'stopped'].includes(agentState)) states.push(agentState)
   const pose = companionPose(
-    [...active, ...attention].map((t) =>
-      unverifiedCompletion(t) ? (t.remote?.error ? 'failed' : 'queued') : t.job.state,
-    ),
+    states,
     remote ? signal : undefined,
     page === 'launcher',
     celebrate,
@@ -384,6 +389,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
           : []),
         { label: 'Open launcher', run: launcher },
         { label: 'Open history', run: () => activity('History') },
+        { label: 'Agent preview', run: () => go('agent') },
         { label: 'Open playbooks', run: () => go('playbooks') },
         { label: 'Open memory', run: memory },
         { label: 'Open settings', run: settings },
@@ -400,7 +406,11 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
         page
       }
     >
-      {palette && <Palette actions={commands} close={() => openPalette(false)} />}
+      {palette && (
+        <Palette actions={commands} close={() => openPalette(false)}>
+          <AgentBar {...preview} launcher={page === 'launcher'} />
+        </Palette>
+      )}
       <a className="skip-main" href="#workspace">
         Skip to workspace
       </a>
@@ -501,6 +511,9 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                 <button onClick={() => go('playbooks')} aria-current={page === 'playbooks' ? 'page' : undefined}>
                   <BookOpen />Playbooks
                 </button>
+                <button onClick={() => go('agent')} aria-current={page === 'agent' ? 'page' : undefined}>
+                  <ListChecks />Agent preview
+                </button>
                 <button aria-label="Open memory" onClick={memory}>
                   <Brain />
                   Memory
@@ -522,6 +535,8 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
           )}
         </aside>
         <main id="workspace" ref={heading} tabIndex={-1}>
+          <AgentBar {...preview} launcher={page === 'launcher'} review={page === 'agent' ? undefined : () => go('agent')} />
+          {page === 'agent' && <AgentPanel agent={preview.agent} run={preview.run} />}
           {page === 'launcher' && (
             <div className="launch-banner">
               <PetIdentity {...prefs} name={name} pose={pose} pet={pet} />
