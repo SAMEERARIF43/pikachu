@@ -9,6 +9,9 @@ import {
   acceptEvent,
   redirect,
   computeApprovalDigest,
+  computeActionInputsHash,
+  verifyApprovalRecord,
+  parseCanonicalJson,
   toStopCommand,
   fromStopResponse,
   type ApprovalLedger,
@@ -68,9 +71,13 @@ const receipt = {
   halted: true,
   acknowledged_at_utc: now,
 };
-const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-function issue(snapshot: ApprovalRequest) {
-  const action_digest = computeApprovalDigest(snapshot);
+const { publicKey: key, privateKey } = generateKeyPairSync("ed25519");
+function rawKey(key: import("node:crypto").KeyObject) {
+  return Buffer.from(key.export({ format: "jwk" }).x!, "base64url").toString("hex");
+}
+const publicKey = rawKey(key);
+async function issue(snapshot: ApprovalRequest) {
+  const action_digest = await computeApprovalDigest(snapshot);
   const signature = sign(null, Buffer.from("pebble.approval.v1:" + action_digest), privateKey).toString(
     "hex",
   );
@@ -90,7 +97,7 @@ function ledger(record: unknown, used = new Set<string>()): ApprovalLedger {
     },
   };
 }
-function consumeDecision(
+async function consumeDecision(
   active: Job,
   issued: ApprovalRequest,
   current: unknown,
@@ -98,7 +105,7 @@ function consumeDecision(
   used: Set<string>,
   time: string,
 ) {
-  return consume(active, current, data, ledger(issue(issued), used), time);
+  return consume(active, current, data, ledger(await issue(issued), used), () => time);
 }
 const control = {
   app_id: "Editor",
@@ -189,7 +196,7 @@ test("T08 provenance is data only and decisions cannot grant standing authority"
     assert.throws(() => parse("ApprovalDecision", { ...decision, ...patch }));
 });
 
-test("T06 trusted current intent must match every field, including account, target and digest", () => {
+test("T06 trusted current intent must match every field, including account, target and digest", async () => {
   for (const patch of [
     { inputs_hash: "b".repeat(64) },
     { target: control },
@@ -199,33 +206,41 @@ test("T06 trusted current intent must match every field, including account, targ
     { proposed_effect: "Different effect" },
     { inputs_summary: "New CC" },
   ])
-    assert.throws(() => consumeDecision(job, request, { ...request, ...patch }, decision, new Set(), now));
+    await assert.rejects(() =>
+      consumeDecision(job, request, { ...request, ...patch }, decision, new Set(), now),
+    );
   for (const patch of [{ approval_id: "other" }, { job_id: "other" }, { job_revision: 1 }])
-    assert.throws(() => consumeDecision(job, request, request, { ...decision, ...patch }, new Set(), now));
-  assert.throws(() => consumeDecision({ ...job, version: 3 }, request, request, decision, new Set(), now));
+    await assert.rejects(() =>
+      consumeDecision(job, request, request, { ...decision, ...patch }, new Set(), now),
+    );
+  await assert.rejects(() =>
+    consumeDecision({ ...job, version: 3 }, request, request, decision, new Set(), now),
+  );
 });
 
-test("approval and rejection both consume the ID once; rejecting never authorizes", () => {
+test("approval and rejection both consume the ID once; rejecting never authorizes", async () => {
   for (const choice of ["approve", "reject"]) {
     const used = new Set<string>();
     assert.equal(
-      consumeDecision(job, request, request, { ...decision, decision: choice }, used, now),
+      await consumeDecision(job, request, request, { ...decision, decision: choice }, used, now),
       choice === "approve",
     );
-    assert.throws(() => consumeDecision(job, request, request, decision, used, now));
+    await assert.rejects(() => consumeDecision(job, request, request, decision, used, now));
   }
 });
 
-test("expiry uses trusted time, including the ten-minute ceiling", () => {
+test("expiry uses trusted time, including the ten-minute ceiling", async () => {
   for (const patch of [
     { expires_at_utc: "2026-06-09T16:10:01Z" },
     { issued_at_utc: "2026-06-09T16:01:00Z" },
   ]) {
     const altered = { ...request, ...patch };
-    assert.throws(() => consumeDecision(job, altered, altered, decision, new Set(), now));
+    await assert.rejects(() => consumeDecision(job, altered, altered, decision, new Set(), now));
   }
-  assert.throws(() => consumeDecision(job, request, request, decision, new Set(), request.expires_at_utc));
-  assert.throws(() =>
+  await assert.rejects(() =>
+    consumeDecision(job, request, request, decision, new Set(), request.expires_at_utc),
+  );
+  await assert.rejects(() =>
     consumeDecision(
       job,
       request,
@@ -273,13 +288,13 @@ test("confirmed events preserve job-wide contiguous sequence and revision", () =
   assert.throws(() => acceptAgentStep(job, { ...event, type: "executing" }, new Map()));
 });
 
-test("T07 every user stop fences further steps and approvals, including after reconnect", () => {
+test("T07 every user stop fences further steps and approvals, including after reconnect", async () => {
   for (const origin of ["workspace", "companion_launcher", "native_tray", "global_shortcut"]) {
     const pending = validateStop(job, { ...stop, origin }, 2);
     const halted = acceptStopReceipt(pending.job, pending.command, { ...receipt, origin });
     assert.equal(halted.state, "stopped");
     assert.throws(() => acceptAgentStep(halted, event, new Map()));
-    assert.throws(() => consumeDecision(halted, request, request, decision, new Set(), now));
+    await assert.rejects(() => consumeDecision(halted, request, request, decision, new Set(), now));
   }
   assert.throws(() => acceptAgentStep({ ...job, state: "stopping" }, event, new Map()));
 });
@@ -336,7 +351,7 @@ test("vision provenance cannot be omitted even on blocked events", () => {
     );
 });
 
-test("a user cannot claim operator authority, and a pending stop fences decisions immediately", () => {
+test("a user cannot claim operator authority, and a pending stop fences decisions immediately", async () => {
   const global = {
     origin: "operator_kill_switch",
     scope: "global",
@@ -346,11 +361,11 @@ test("a user cannot claim operator authority, and a pending stop fences decision
   assert.throws(() => validateStop(job, global, 2));
   const pending = validateStop(job, stop, 2);
   assert.equal(pending.job.state, "stopping");
-  assert.throws(() => consumeDecision(pending.job, request, request, decision, new Set(), now));
+  await assert.rejects(() => consumeDecision(pending.job, request, request, decision, new Set(), now));
   assert.throws(() => acceptAgentStep(pending.job, event, new Map()));
 });
 
-test("H1 late SSE, redirects and step events cannot release a pending Stop", () => {
+test("H1 late SSE, redirects and step events cannot release a pending Stop", async () => {
   const pending = validateStop(job, stop, 2).job;
   for (const type of ["step_started", "queued", "resumed", "input_needed", "completed", "stopped"]) {
     const late = parse("JobEvent", {
@@ -366,7 +381,7 @@ test("H1 late SSE, redirects and step events cannot release a pending Stop", () 
   }
   assert.throws(() => redirect(pending, 2));
   assert.throws(() => acceptAgentStep(pending, { ...event, type: "stopped" }, new Map()));
-  assert.throws(() => consumeDecision(pending, request, request, decision, new Set(), now));
+  await assert.rejects(() => consumeDecision(pending, request, request, decision, new Set(), now));
   assert.equal(pending.state, "stopping");
 });
 
@@ -444,14 +459,14 @@ test("step IDs are independent across interleaved steps and revisions", () => {
   acceptAgentStep({ ...third, version: 3 }, { ...event, sequence: 8, revision: 3 }, steps);
 });
 
-test("H3/M2 canonical digest and pinned server signature prevent snapshot substitution", () => {
-  const record = issue(request);
+test("H3/M2 canonical digest and pinned server signature prevent snapshot substitution", async () => {
+  const record = await issue(request);
   // Independent Python hashlib/json test vector.
   assert.equal(record.action_digest, "eab860472f6f6e71194c89461987a5d080dfe0f92cad5b1ab20c39ba4e6dd0bc");
   const reordered = { ...request, target: { resource_id: "draft-5", tool: "mcp" } };
-  assert.equal(computeApprovalDigest(reordered), record.action_digest);
+  assert.equal(await computeApprovalDigest(reordered), record.action_digest);
   const changed = { ...request, proposed_effect: "Altered" };
-  const digest = computeApprovalDigest(changed);
+  const digest = await computeApprovalDigest(changed);
   assert.notEqual(digest, record.action_digest);
   for (const forged of [
     request,
@@ -460,23 +475,31 @@ test("H3/M2 canonical digest and pinned server signature prevent snapshot substi
     { ...record, action_digest: digest },
     { ...record, signature: "0".repeat(128) },
   ])
-    assert.throws(() => consume(job, request, decision, ledger(forged), now));
-  assert.throws(() =>
-    consume(job, changed, decision, ledger({ ...record, request: changed, action_digest: digest }), now),
+    await assert.rejects(() => consume(job, request, decision, ledger(forged), () => now));
+  await assert.rejects(() =>
+    consume(
+      job,
+      changed,
+      decision,
+      ledger({ ...record, request: changed, action_digest: digest }),
+      () => now,
+    ),
   );
-  assert.throws(() => consume(job, request, decision, { ...ledger(record), user_id: "elsewhere" }, now));
-  assert.throws(() =>
+  await assert.rejects(() =>
+    consume(job, request, decision, { ...ledger(record), user_id: "elsewhere" }, () => now),
+  );
+  await assert.rejects(() =>
     consume(
       job,
       request,
       decision,
-      { ...ledger(record), publicKey: generateKeyPairSync("ed25519").publicKey },
-      now,
+      { ...ledger(record), publicKey: rawKey(generateKeyPairSync("ed25519").publicKey) },
+      () => now,
     ),
   );
   const persisted = new Set<string>();
-  assert.equal(consume(job, reordered, decision, ledger(record, persisted), now), true);
-  assert.throws(() => consume(job, request, decision, ledger(record, persisted), now));
+  assert.equal(await consume(job, reordered, decision, ledger(record, persisted), () => now), true);
+  await assert.rejects(() => consume(job, request, decision, ledger(record, persisted), () => now));
 });
 
 test("operator acknowledgement also requires an independent trusted channel", () => {
@@ -491,4 +514,63 @@ test("operator acknowledgement also requires an independent trusted channel", ()
     acceptStopReceipt(pending.job, global, { ...global, halted: true, acknowledged_at_utc: now }),
   );
   assert.throws(() => toStopCommand(global));
+});
+
+test("shared Python and Web Crypto vectors cover action inputs, approvals and signatures", async () => {
+  const vectors = JSON.parse(
+    readFileSync(new URL("../vectors/phase5-canonicalization.json", import.meta.url), "utf8"),
+  );
+  const { negative, public_key, positive } = vectors;
+  for (const { record, inputs } of positive) {
+    assert.equal(await computeActionInputsHash(inputs), record.request.inputs_hash);
+    assert.equal(await computeApprovalDigest(record.request), record.action_digest);
+    assert.equal(await verifyApprovalRecord(record, public_key), true);
+  }
+  const { record } = positive[0];
+  assert.notEqual(await computeActionInputsHash(negative.mutated_inputs), record.request.inputs_hash);
+  assert.equal(
+    await verifyApprovalRecord({ ...record, signature: negative.wrong_signature }, public_key),
+    false,
+  );
+  assert.throws(() => parseCanonicalJson(negative.raw_revision));
+  for (const id of negative.invalid_ids) {
+    for (const field of ["user_id", "workspace_id", "account_id", "job_id", "approval_id"])
+      assert.throws(() => parse("ApprovalRequest", { ...record.request, [field]: id }));
+    assert.throws(() => parse("ApprovalDecision", { ...decision, approval_id: id }));
+    assert.throws(() => parse("AgentStepEvent", { ...event, step_id: id }));
+    assert.throws(() => parse("StopKillCommand", { ...stop, job_id: id }));
+  }
+});
+
+test("reject lossy or ambiguous JSON before hashing", async () => {
+  for (const value of [
+    NaN,
+    Infinity,
+    -Infinity,
+    undefined,
+    1.25,
+    2 ** 53,
+    1n,
+    new Date(),
+    new Array(2),
+    "\ud800",
+    Symbol(),
+  ]) {
+    await assert.rejects(computeActionInputsHash({ value }));
+  }
+  for (const job_revision of [true, 1.25, NaN, undefined, Infinity])
+    await assert.rejects(computeApprovalDigest({ ...request, job_revision }));
+  for (const raw of ['{"n":1e2}', '{"a":1,"a":2}', "[9007199254740992]"])
+    assert.throws(() => parseCanonicalJson(raw));
+  assert.deepEqual(parseCanonicalJson('{"text":"2.0","revision":2}'), { text: "2.0", revision: 2 });
+});
+
+test("in-flight verification cannot consume a changed proposal", async () => {
+  const stored = await issue(request);
+  const current = structuredClone(request);
+  const used = new Set<string>();
+  const pending = consume(job, current, decision, ledger(stored, used), () => now);
+  current.proposed_effect = "Changed during verification";
+  await assert.rejects(pending);
+  assert.equal(used.size, 0);
 });

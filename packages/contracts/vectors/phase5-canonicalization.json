@@ -1,0 +1,179 @@
+{
+  "public_key": "011606a45bc1bc0d6a024dfec2f2e8d3a18fbc7788eb166321cf6ee07ee3a2e4",
+  "positive": [
+    {
+      "inputs": {
+        "to": [
+          "example@example.invalid"
+        ],
+        "body": "Plain ASCII",
+        "attachments": [],
+        "options": {
+          "10": true,
+          "2": null,
+          "": 3,
+          "😀": -1
+        }
+      },
+      "record": {
+        "request": {
+          "approval_id": "test-0",
+          "job_id": "demo",
+          "job_revision": 2,
+          "user_id": "owner",
+          "workspace_id": "local",
+          "account_id": "acct",
+          "action": "send_email",
+          "risk_class": "external_send",
+          "target": {
+            "tool": "mcp",
+            "resource_id": "draft-5"
+          },
+          "inputs_summary": "One reviewed recipient",
+          "inputs_hash": "c9d51e6c6d9dc04de4dd52a194f19254bb677bcd9a73f237917b5597197b43f8",
+          "proposed_effect": "Plain ASCII",
+          "issued_at_utc": "2026-06-09T16:00:00Z",
+          "expires_at_utc": "2026-06-09T16:10:00Z"
+        },
+        "action_digest": "47956c9353a964c31d7e1fd7eebf4d05aae5e3027590ec5c5cfa0fc0aaceff64",
+        "signature": "73cbcbc2824a07b7d6e88c7525404ffd93b07604f89f255116401cabbc416cf64e8b0ed5d22aa9882dd8fea5e213c13437770940067dcf61a8c5cfd12172c30c"
+      }
+    },
+    {
+      "inputs": {
+        "to": [
+          "example@example.invalid"
+        ],
+        "body": "Café 東京 🌍",
+        "attachments": [],
+        "options": {
+          "10": true,
+          "2": null,
+          "": 3,
+          "😀": -1
+        }
+      },
+      "record": {
+        "request": {
+          "approval_id": "test-1",
+          "job_id": "demo",
+          "job_revision": 2,
+          "user_id": "owner",
+          "workspace_id": "local",
+          "account_id": "acct",
+          "action": "send_email",
+          "risk_class": "external_send",
+          "target": {
+            "tool": "mcp",
+            "resource_id": "draft-5"
+          },
+          "inputs_summary": "One reviewed recipient",
+          "inputs_hash": "6749d04999023959152af10859d9a027bb275de9721449db8ddbb7809f79bf3e",
+          "proposed_effect": "Café 東京 🌍",
+          "issued_at_utc": "2026-06-09T16:00:00Z",
+          "expires_at_utc": "2026-06-09T16:10:00Z"
+        },
+        "action_digest": "e924198b39bcaef25b2559f6065eb49027ba22d7bc66749b8fd0db291ea49446",
+        "signature": "19ff39d787977b75da8799c43b69eca9ff996f83f94a018284969b51f56748b90e5f5057f935a9e0ed4fcb888f2a0ab777743edc3a512e4ccd669360e8dc030a"
+      }
+    },
+    {
+      "inputs": {
+        "to": [
+          "example@example.invalid"
+        ],
+        "body": "Café",
+        "attachments": [],
+        "options": {
+          "10": true,
+          "2": null,
+          "": 3,
+          "😀": -1
+        }
+      },
+      "record": {
+        "request": {
+          "approval_id": "test-2",
+          "job_id": "demo",
+          "job_revision": 2,
+          "user_id": "owner",
+          "workspace_id": "local",
+          "account_id": "acct",
+          "action": "send_email",
+          "risk_class": "external_send",
+          "target": {
+            "tool": "mcp",
+            "resource_id": "draft-5"
+          },
+          "inputs_summary": "One reviewed recipient",
+          "inputs_hash": "0fda01098c68ee1bbf787fbfc3fb6d495a18d3f5a5d0cd2757390c6c00c3356f",
+          "proposed_effect": "Café",
+          "issued_at_utc": "2026-06-09T16:00:00Z",
+          "expires_at_utc": "2026-06-09T16:10:00Z"
+        },
+        "action_digest": "fc068a59de0ed2c112169ea304ba8ea91ea40d3208bc153783ae0126d4d9add8",
+        "signature": "8d69fe31f0792ac24c3226d3bbee1836774363f42820252e95ee398f32818053ec92a11fd95346f0fa6cc701599246898166fe3aed4d1be8def49357cbb6a80c"
+      }
+    },
+    {
+      "inputs": {
+        "to": [
+          "example@example.invalid"
+        ],
+        "body": "\"quote\" and \\path",
+        "attachments": [],
+        "options": {
+          "10": true,
+          "2": null,
+          "": 3,
+          "😀": -1
+        }
+      },
+      "record": {
+        "request": {
+          "approval_id": "test-3",
+          "job_id": "demo",
+          "job_revision": 2,
+          "user_id": "owner",
+          "workspace_id": "local",
+          "account_id": "acct",
+          "action": "send_email",
+          "risk_class": "external_send",
+          "target": {
+            "tool": "mcp",
+            "resource_id": "draft-5"
+          },
+          "inputs_summary": "One reviewed recipient",
+          "inputs_hash": "8ea3d31ef5f8f09c6318d03763cd4527ce45c7a309a7ccb662b4d1998b6d573c",
+          "proposed_effect": "\"quote\" and \\path",
+          "issued_at_utc": "2026-06-09T16:00:00Z",
+          "expires_at_utc": "2026-06-09T16:10:00Z"
+        },
+        "action_digest": "457cc129c93f48ff0c6c36f5c8dbd5393c315138c9c3beeeba291b7d1886e500",
+        "signature": "f6de2e258460891a1e7584b817e5c28b65ad0bdb413b06fe59d87bc50c0cf054c3c57991bcf254d84fbb7bc4f7e7050d8b0b685524fb4fb12d039c5db9f89f09"
+      }
+    }
+  ],
+  "negative": {
+    "raw_revision": "{\"job_revision\":2.0}",
+    "invalid_ids": [
+      "demo\n",
+      "demo\r",
+      "demo\r\n"
+    ],
+    "mutated_inputs": {
+      "to": [
+        "changed@example.invalid"
+      ],
+      "body": "Plain ASCII",
+      "attachments": [],
+      "options": {
+        "10": true,
+        "2": null,
+        "": 3,
+        "😀": -1
+      }
+    },
+    "wrong_signature": "19ff39d787977b75da8799c43b69eca9ff996f83f94a018284969b51f56748b90e5f5057f935a9e0ed4fcb888f2a0ab777743edc3a512e4ccd669360e8dc030a"
+  }
+}

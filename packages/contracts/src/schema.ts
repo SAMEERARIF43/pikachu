@@ -143,8 +143,10 @@ const AgentSurface = T.Union([
     eligible_visible_task: T.Literal(true),
   }),
 ]);
+// End of input, including in Python re where $ also matches before a final LF.
+const agentId = T.String({ pattern: "^[a-zA-Z0-9._-]+(?![\\s\\S])" });
 const envelope = {
-  ...scoped, sequence: positive, timestamp_utc: utc, step_id: id, display_key: id,
+  job_id: agentId, revision: positive, sequence: positive, timestamp_utc: utc, step_id: agentId, display_key: agentId,
   surface: ref("AgentSurface", AgentSurface),
   untrusted_sources: T.Array(choices("screen", "email", "web", "vision"), { uniqueItems: true, maxItems: 4 }),
 };
@@ -169,14 +171,14 @@ const ApprovalTarget = T.Union([
   record({ tool: choices("cli", "file", "mcp"), resource_id: T.String({ pattern: "^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}(?![\\s\\S])" }) }),
   target,
 ]);
-const binding = { approval_id: id, job_id: id, job_revision: positive };
+const binding = { approval_id: agentId, job_id: agentId, job_revision: positive };
 // Redacted, single-line display copy only. Never interpolate these into a command.
 // The authenticated issuer must redact secrets and bind the full normalized
 // action (including recipients, attachments and provider version) by SHA-256.
 // Use a bounded pattern so standalone webview validators need no CommonJS length helper.
 const summary = T.String({ pattern: "^(?=.*\\S)[^\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069]{1,240}(?![\\s\\S])" });
 const intent = {
-  ...binding, user_id: id, workspace_id: id, account_id: id,
+  ...binding, user_id: agentId, workspace_id: agentId, account_id: agentId,
   target: ref("ApprovalTarget", ApprovalTarget),
   inputs_summary: summary, inputs_hash: T.String({ pattern: "^[a-f0-9]{64}(?![\\s\\S])" }),
   proposed_effect: summary, issued_at_utc: utc, expires_at_utc: utc,
@@ -197,7 +199,7 @@ const ApprovalDecision = record({
 const command = { client_command_key: positive, requested_at_utc: utc };
 const jobCommand = {
   ...command, origin: choices("workspace", "companion_launcher", "native_tray", "global_shortcut"),
-  job_id: id,
+  job_id: agentId,
 };
 const jobStop = { ...jobCommand, job_revision: positive };
 const operatorStop = {
