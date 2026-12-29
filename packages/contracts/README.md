@@ -21,8 +21,32 @@ Persist the step state map from `acceptAgentStep` with that cursor, keyed by the
 
 The server issues a new immutable ApprovalRecord for each proposal. The user sends only ApprovalDecision over an authenticated human interaction channel. Never accept signed records, trusted keys, account bindings, time or policy decisions supplied by that client as the source of authority.
 
-- Compute inputs_hash over the complete normalized action, including exact recipients, attachments, content, provider version and other operation-specific inputs. Pin the same input format on issuer and verifier before enabling each action. Redact presentation text independently.
-- Compute action_digest over **all** ApprovalRequest fields, including owner, account, approval ID, timestamps, job revision, target, action, risk, inputs hash, summary and effect. Encode validated JSON with recursively sorted ASCII keys, ordered arrays, safe integers in decimal, no whitespace, unchanged Unicode scalar values and UTF-8 without BOM. Reject lone surrogates. Python equivalent for these field types is `hashlib.sha256(json.dumps(request, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()`. Use integer types for revisions. The test suite pins a Python vector.
+### Browser and Node consumers
+
+Import helpers from `@pikachu/contracts`. The browser condition resolves `#validation` to the desktop's precompiled `virtual:contract-validators` module. Other browser bundles must supply that same build-time module. Only the Node condition loads runtime AJV. Keep the WebView CSP unchanged. No Node crypto, Buffer or runtime code generation is needed in the browser graph.
+
+Await `computeActionInputsHash(inputs)`, `computeApprovalDigest(request)`, `verifyApprovalRecord(record, pinnedKeyHex)` and `consumeDecision(job, current, decision, ledger, nowUtc)`. The last argument is a trusted clock **function** returning UTC after verification. The ledger pins the 32-byte raw Ed25519 public key as 64 lowercase hex digits. A missing secure context, unavailable Web Crypto algorithm, rejected promise or false result must deny dispatch. Only the trusted server consumes decisions. Browser verification never confers authority.
+
+### Canonical bytes and wire parsing
+
+Compute `inputs_hash` from the entire structured action-input object, including recipients, attachments, exact content and provider version. Use the same operation-specific field set on issuer and verifier. Compute `action_digest` over every validated ApprovalRequest field including `inputs_hash`, target, risk, effect, user, account, workspace, revision, issuance and expiry. The signature and digest fields belong to the enclosing record and are excluded from these bytes.
+
+Both hashes use lowercase SHA-256 over UTF-8 without BOM. Recursively order keys by Unicode scalar value, including numeric-looking keys. Keep array order and exact Unicode spelling without normalization. Use compact JSON, literal Unicode, standard JSON quote, backslash and control escapes, and no whitespace outside strings. Permit null, booleans, strings, dense arrays, string-keyed objects and signed safe integers only. Encode negative zero as zero. Reject duplicate keys, lone surrogates, decimals, exponents, unsafe integers, missing values and non-finite numbers.
+
+Use `parseCanonicalJson(raw)` on raw JSON before schema validation. JS loses the distinction between 2 and 2.0 after ordinary JSON.parse. Python Draft 7 also considers 2.0 integral. Enforce integer types separately, even on schema-valid input. Use a duplicate-rejecting object_pairs_hook when loading untrusted Python JSON. Recursively check every number as in [the Python verifier](vectors/verify.py). JSON booleans are allowed in inputs but never in integer fields.
+
+```python
+def require_integer(v):
+    if isinstance(v, bool) or not isinstance(v, int) or abs(v) > 2**53 - 1:
+        raise ValueError("Expected safe integer")
+
+require_integer(request["job_revision"])
+encoded = json.dumps(request, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+action_digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+```
+
+Run `python -B packages/contracts/vectors/verify.py` with the API dependencies to check the [shared vectors](vectors/phase5-canonicalization.json). The fixture contains a public verification key only.
+
 - Sign the UTF-8 bytes of `pebble.approval.v1:` followed by the lowercase hex digest with the server's Ed25519 private key. Store the signature as lowercase hex. Keep the private key outside clients and logs. Pin the trusted public key independently. Reject missing, modified or unverified records. A signature authenticates issuance only.
 
 ## Required SQLite WAL enforcement before dispatch
@@ -30,6 +54,6 @@ The server issues a new immutable ApprovalRecord for each proposal. The user sen
 Implement ApprovalLedger on the authenticated server. A process-local set or cached copy cannot enforce single use.
 
 - In a single write transaction, load by unique approval_id and authenticated owner, workspace and account. Recheck the current job revision, pending stops, kill switch, provider permissions, privacy exclusions and budget. Reconstruct current intent independently, retaining immutable issuance metadata. Enforce trusted expiry of at most ten minutes. Revoke on edit, revocation or redirect.
-- Verify the record and decision, then conditionally claim exactly one unconsumed, unrevoked row matching ID, owner, digest and revision. Store the decision and consumed time for rejection as well as approval. A zero-row update, concurrent replay or storage failure must fail closed. Never reissue an ID.
+- Verify the record and decision, then conditionally claim exactly one unconsumed, unrevoked row matching ID, owner, digest and revision. Store the decision and consumed time for rejection as well as approval. At claim time atomically recheck the current authoritative revision, intent digest, owner, grants, expiry and Stop/Kill fences, including changes during Web Crypto awaits. A zero-row update, concurrent replay or storage failure must fail closed. Never reissue an ID.
 - Commit the claim and a unique dispatch intent together only for approval. Recheck fences before effects. Reconcile unknown provider outcomes under the same idempotency key. Never blindly repeat a write.
 - Test concurrent decisions, lost replies, command replay, crash recovery and restart against the real ledger. No contract helper provides a database, authenticates network clients or executes actions.

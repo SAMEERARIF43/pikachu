@@ -10,5 +10,12 @@
     "@sinclair/typebox": "^0.34.52",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1"
+  },
+  "imports": {
+    "#validation": {
+      "browser": "./src/precompiled.ts",
+      "node": "./src/node-validators.ts",
+      "default": "./src/precompiled.ts"
+    }
   }
 }

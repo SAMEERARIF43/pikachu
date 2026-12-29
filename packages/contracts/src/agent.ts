@@ -1,11 +1,12 @@
-import { createHash, verify, type KeyObject } from "node:crypto";
-import {
-  parse,
-  type AgentStepEvent,
-  type AgentSurfaceTier,
-  type Job,
-  type StopKillCommand,
-} from "./index.ts";
+import { canonical, verifyApprovalRecord } from "./canonical.ts";
+export {
+  computeApprovalDigest,
+  computeActionInputsHash,
+  parseCanonicalJson,
+  verifyApprovalRecord,
+} from "./canonical.ts";
+import { parse } from "#validation";
+import { type AgentStepEvent, type AgentSurfaceTier, type Job, type StopKillCommand } from "./schema.ts";
 
 type Availability = "available" | "unsupported" | "blocked";
 
@@ -54,23 +55,10 @@ export function acceptAgentStep(job: Job, data: unknown, steps: Map<string, Phas
   return { ...job, last_sequence: event.sequence };
 }
 
-// ApprovalRequest contains only ASCII field names, safe integers, strings,
-// booleans and ordered arrays. See README for the matching Python encoding.
-export function computeApprovalDigest(data: unknown): string {
-  const request = parse("ApprovalRequest", data);
-  const canonical = JSON.stringify(request, (_, value: unknown) => {
-    if (typeof value === "string" && /[\uD800-\uDFFF]/u.test(value)) throw new Error("Invalid Unicode");
-    if (value && typeof value === "object" && !Array.isArray(value))
-      return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
-    return value;
-  });
-  return createHash("sha256").update(canonical, "utf8").digest("hex");
-}
-
 // Trusted backend dependency, never deserialized from a client. load and
 // claim run in the same transaction as permission checks and dispatch intent.
 export interface ApprovalLedger {
-  readonly publicKey: KeyObject;
+  readonly publicKey: string;
   readonly user_id: string;
   readonly workspace_id: string;
   readonly account_id: string;
@@ -78,40 +66,39 @@ export interface ApprovalLedger {
   claim(approvalId: string, digest: string, decision: "approve" | "reject"): boolean;
 }
 
-export function consumeDecision(
+export async function consumeDecision(
   job: Job,
   current: unknown,
   data: unknown,
   ledger: ApprovalLedger,
-  nowUtc: string,
-): boolean {
+  nowUtc: () => string,
+): Promise<boolean> {
   if (job.state !== "running" && job.state !== "needs_input") throw new Error("Approval unavailable");
-  const decision = parse("ApprovalDecision", data);
+  const decision = structuredClone(parse("ApprovalDecision", data));
   checkRevision(job, decision.job_id, decision.job_revision);
-  const { request, action_digest, signature } = parse("ApprovalRecord", ledger.load(decision.approval_id));
+  const record = structuredClone(parse("ApprovalRecord", ledger.load(decision.approval_id)));
+  const { request, action_digest } = record;
   checkRevision(job, request.job_id, request.job_revision);
+  const key = ledger.publicKey;
+  if (!(await verifyApprovalRecord(record, key))) throw new Error("Unverified approval");
+  // Web Crypto yields. Read the trusted clock and compare the live proposal
+  // synchronously after the last await. The ledger must also fence the write.
+  const now = Date.parse(nowUtc());
+  checkRevision(job, decision.job_id, decision.job_revision);
+  if (job.state !== "running" && job.state !== "needs_input") throw new Error("Approval unavailable");
   if (
+    key !== ledger.publicKey ||
     request.approval_id !== decision.approval_id ||
     request.user_id !== ledger.user_id ||
     request.workspace_id !== ledger.workspace_id ||
     request.account_id !== ledger.account_id ||
-    action_digest !== computeApprovalDigest(request) ||
-    action_digest !== computeApprovalDigest(current) ||
-    ledger.publicKey.type !== "public" ||
-    ledger.publicKey.asymmetricKeyType !== "ed25519" ||
-    !verify(
-      null,
-      Buffer.from("pebble.approval.v1:" + action_digest),
-      ledger.publicKey,
-      Buffer.from(signature, "hex"),
-    )
+    canonical(request) !== canonical(parse("ApprovalRequest", current))
   )
     throw new Error("Unverified approval or changed intent");
 
   const start = Date.parse(request.issued_at_utc);
   const expiry = Date.parse(request.expires_at_utc);
   const decided = Date.parse(decision.decided_at_utc);
-  const now = Date.parse(nowUtc);
   if (!(start <= decided && decided <= now && now < expiry && expiry - start <= 600_000))
     throw new Error("Invalid or expired approval");
   if (ledger.claim(decision.approval_id, action_digest, decision.decision) !== true)
