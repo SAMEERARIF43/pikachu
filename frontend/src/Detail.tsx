@@ -299,6 +299,34 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
   const state = job.state
   const position = runner.position(task)
   const blocked = runner instanceof ApiRunner && runner.recoveryBlocked && !!task.remote
+  const fence = task.remote?.stopFence
+  if (runner instanceof ApiRunner && task.remote && !blocked && fence) {
+    const ended = ['completed', 'failed', 'partial'].includes(state)
+    return (
+      <>
+        <p role="status">
+          {task.remote.error && task.remote.error + ' · '}Last confirmed update{' '}
+          {task.remote.confirmed ? new Date(task.remote.confirmed).toLocaleString() : 'unavailable'}
+        </p>
+        {!task.remote.pending && (
+          <p role="alert">
+            Stop pending confirmation · The original Stop could not be confirmed.
+            Review revision {job.version} ({state}){meeting && ' · ' + meeting.title}.
+          </p>
+        )}
+        {runner.canReviewStop(task) && (ended || task.remote.controls.includes('stop')) && (
+          <button onClick={() => runner.reconcileStop(task, job, fence)}>
+            {ended ? 'Acknowledge finished revision ' : 'Stop revision '}{job.version}
+          </button>
+        )}
+        <button onClick={() => runner.sync(task)}>
+          {task.remote.pending ? 'Retry connection' : 'Refresh job'}
+        </button>
+      </>
+    )
+  }
+  if (blocked && fence && !task.remote?.pending)
+    return <p role="alert">Stop is unconfirmed. Recovery is paused. Contact support to review the job.</p>
   const emergencyStop =
     blocked &&
     runner instanceof ApiRunner &&
@@ -420,7 +448,7 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
           </button>
         )}
         {!blocked &&
-          !task.remote?.pending &&
+          task.remote?.pending?.command !== 'stop' &&
           ['queued', 'sending', 'needs_input', 'running', 'paused'].includes(state) && (
             <button onClick={() => runner.stop(task)}>
               <Square />
@@ -449,7 +477,7 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
               <span className="milestone">{event.sequence}</span>
               {task.remote && event.type === 'completed'
                 ? 'Server reported completion'
-                : (steps[event.display_key] ?? event.display_key)}
+                : Object.hasOwn(steps, event.display_key) ? steps[event.display_key] : event.display_key}
               <time dateTime={event.timestamp_utc}>
                 {new Date(event.timestamp_utc).toLocaleTimeString()}
               </time>

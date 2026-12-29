@@ -1,3 +1,6 @@
+import { createElement } from 'react'
+import { render, screen, fireEvent } from '@testing-library/react'
+import { Detail } from './Detail'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Job, JobEvent } from '@pikachu/contracts'
 import { ApiRunner } from './apiRunner'
@@ -226,4 +229,97 @@ it('T07 never silently retargets a rejected stop to a new revision', async () =>
   expect(task.remote?.pending).toBeUndefined()
   expect(task.remote?.conflict).toBe('stop')
   expect(task.remote?.controls).toContain('stop')
+})
+
+it('preempts a pending change and ignores its late receipt', async () => {
+  const server = mockService()
+  const { runner } = open()
+  const task = runner.submit('standard', 'priority')
+  await wait(() => expect(server.cursors).toHaveLength(1))
+  const transport = fetch
+  let release!: () => void
+  const delay = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.endsWith('/commands') && JSON.parse(String(init.body)).command === 'change') {
+      await delay
+      return Response.json({ ...server.job, state: 'queued', version: 3 })
+    }
+    return transport(url, init)
+  })
+  runner.send(task, 'change', 'alpine')
+  expect(task.remote?.pending?.command).toBe('change')
+  render(createElement(Detail, { runner, task }))
+  fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+  await wait(() => expect(task.job.state).toBe('stopped'))
+  release()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(server.commands.map((c) => c.command)).toEqual(['stop'])
+  expect(task.job.state).toBe('stopped')
+  expect(task.remote?.stopFence).toBeUndefined()
+})
+
+it('keeps rejected Stop fenced across running snapshots, redirects and reopen until explicit review', async () => {
+  const server = mockService()
+  const first = open()
+  const task = first.runner.submit('standard', 'review')
+  await wait(() => expect(server.cursors).toHaveLength(1))
+  const transport = fetch
+  const commands: typeof server.commands = []
+  Object.assign(server.job, { state: 'running' })
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (!url.endsWith('/commands')) return transport(url, init)
+    commands.push(JSON.parse(String(init.body)))
+    if (commands.length === 1) return Response.json({}, { status: 409 })
+    Object.assign(server.job, { version: 3, state: 'stopped', last_sequence: 4 })
+    return Response.json(server.job)
+  })
+  first.runner.stop(task)
+  await wait(() => expect(task.job.state).toBe('running'))
+  expect(task.remote?.stopFence).toMatchObject(commands[0]!)
+  first.runner['consume'](task, { ...server.events[0]!, sequence: 2, revision: 2, type: 'queued' })
+  expect(task.job.version).toBe(1)
+  first.runner.send(task, 'change', 'alpine')
+  first.runner.stop(task)
+  first.close()
+  const { runner } = open()
+  const restored = runner.tasks[0]!
+  await wait(() => expect(runner.historyConfirmed).toBe(true))
+  const ui = render(createElement(Detail, { runner, task: restored }))
+  expect(screen.getByText(/Stop pending confirmation/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Pause|Change/ })).toBeNull()
+  const stale = screen.getByRole('button', { name: 'Stop revision 1' })
+  Object.assign(server.job, { version: 2, last_sequence: 2 })
+  runner.reconnect()
+  await wait(() => expect(restored.job.version).toBe(2))
+  fireEvent.click(stale)
+  expect(commands).toHaveLength(1)
+  expect(restored.remote?.stopFence).toMatchObject(commands[0]!)
+  ui.rerender(createElement(Detail, { runner, task: restored }))
+  fireEvent.click(screen.getByRole('button', { name: 'Stop revision 2' }))
+  await wait(() => expect(restored.job.state).toBe('stopped'))
+  expect(commands).toHaveLength(2)
+  expect(commands[1]?.expected_version).toBe(2)
+  expect(commands[1]?.command_key).not.toBe(commands[0]?.command_key)
+  expect(restored.remote?.stopFence).toBeUndefined()
+  expect(restored.remote?.conflict).toBeUndefined()
+})
+
+it('does not clear a Stop fence when a stopping snapshot advertises stop', async () => {
+  const server = mockService()
+  const { runner } = open()
+  const task = runner.submit('standard', 'stopping')
+  await wait(() => expect(server.cursors).toHaveLength(1))
+  const transport = fetch
+  server.job.state = 'stopping'
+  vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
+    url.endsWith('/commands') ? Response.json({}, { status: 409 }) : transport(url, init),
+  )
+  runner.stop(task)
+  await wait(() => expect(task.job.state).toBe('stopping'))
+  const fence = task.remote!.stopFence!
+  runner.reconcileStop(task, task.job, fence)
+  expect(task.remote?.stopFence).toBe(fence)
+  expect(runner.canReviewStop(task)).toBe(false)
 })
