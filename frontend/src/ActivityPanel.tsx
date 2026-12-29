@@ -38,6 +38,18 @@ export function ActivityPanel({
 
   const [duplicate, setDuplicate] = useState(false)
   const voice = useVoice(connection, visible)
+  const policyDenied = settings?.blocked || (!settings && !!error)
+  const policyMute = useRef(false)
+  useEffect(() => {
+    // Request mute once per revocation. Leave an unconfirmed mute visible for manual retry.
+    if (!policyDenied || !voice.mustStop) {
+      policyMute.current = false
+    } else if (!policyMute.current && voice.pending !== 'mute' && voice.pending !== 'disable') {
+      policyMute.current = true
+      void voice.send('mute')
+    }
+  }, [policyDenied, voice.mustStop, voice.pending, voice.send])
+
   const signal =
     voice.signal ??
     (retry
@@ -109,6 +121,17 @@ export function ActivityPanel({
     void tick()
   }
 
+  async function loadHistory(client: ActivityClient, id: number) {
+    try {
+      const data = await client.historyData()
+      if (id === read.current) setHistory(data)
+    } catch {
+      if (id !== read.current) return
+      void suspend().catch(() => {})
+      setError('History unavailable. Capture suspended. Refresh to retry.')
+    }
+  }
+
   async function refresh() {
     if (!api || locked.current || retry) return
     const id = ++read.current
@@ -117,6 +140,7 @@ export function ActivityPanel({
     try {
       const state = await api.controls()
       if (id !== read.current) return
+      setSettings(state)
       if (
         samples.current &&
         (state.blocked ||
@@ -126,12 +150,11 @@ export function ActivityPanel({
       )
         await suspend()
       if (id !== read.current) return
-      setSettings(state)
-      const data = await api.historyData()
-      if (id === read.current) setHistory(data)
+      void loadHistory(api, id)
     } catch {
       if (id !== read.current) return
       void suspend().catch(() => {})
+      setSettings(undefined)
       setError('Activity unavailable. Check your local API session and retry.')
     }
   }
@@ -206,21 +229,9 @@ export function ActivityPanel({
         }
       }
       setRetry(false)
-      if (!history && change !== 'delete') {
-        const id = ++read.current
-        void api
-          .historyData()
-          .then((data) => {
-            if (id === read.current) setHistory(data)
-          })
-          .catch(() => {
-            if (id === read.current) {
-              void suspend().catch(() => {})
-              setError('History unavailable. Capture suspended. Refresh to retry.')
-            }
-          })
-      }
+      if (!history && change !== 'delete') void loadHistory(api, ++read.current)
     } catch {
+      if (!pause) setSettings(undefined)
       setRetry(pause)
       setError(
         pause

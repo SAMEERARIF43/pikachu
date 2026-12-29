@@ -420,3 +420,51 @@ it('keeps compact pause available after confirmation and does not poll on open',
   await screen.findByText(/Last confirmed · Activity paused/)
   expect(screen.getByRole('button', { name: 'Privacy Pause' })).toBeEnabled()
 })
+
+it.each([
+  { kill_switch: true },
+  { kill_switch: undefined },
+  { kill_switch: 'false' },
+  { capture_disabled: true },
+])('blocks both watcher and voice on untrusted policy %o', async (policy) => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('/voice')) return Response.json({ state: 'off', available: true })
+    return Response.json(url.endsWith('/activity') ? { ...settings, ...policy } : [])
+  }))
+  render(<ActivityPanel connection={connection} />)
+  await screen.findByText('Voice off')
+  fireEvent.change(await screen.findByLabelText('Allowed apps'), { target: { value: 'paint' } })
+  expect(screen.getByText('Start local watcher')).toBeDisabled()
+  expect(screen.queryByText('Enable voice')).toBeNull()
+  expect(screen.getByText('Privacy Pause')).toBeEnabled()
+  expect(invoke).not.toHaveBeenCalledWith('watch_sample', expect.anything())
+})
+
+it.each(['blocked', 'unavailable'])('revokes previous consent and mutes on %s policy refresh', async (mode) => {
+  const { fetcher } = voiceFixture()
+  fireEvent.change(await screen.findByLabelText('Allowed apps'), { target: { value: 'paint' } })
+  expect(screen.getByText('Start local watcher')).toBeEnabled()
+  fireEvent.click(await screen.findByText('Enable voice'))
+  await screen.findByText('Listening')
+  fetcher.mockImplementationOnce(async () => mode === 'blocked'
+    ? Response.json({ ...settings, kill_switch: true })
+    : new Response(null, { status: 503 }))
+  fireEvent.click(screen.getByText('Refresh activity'))
+  await screen.findByText(mode === 'blocked' ? /Capture disabled/ : /Activity unavailable/)
+  if (mode === 'blocked') expect(screen.getByText('Start local watcher')).toBeDisabled()
+  else expect(screen.queryByText('Start local watcher')).toBeNull()
+  await screen.findByText('Microphone muted')
+  expect(screen.queryByText('Enable voice')).toBeNull()
+  expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/voice/mute'))).toHaveLength(1)
+})
+
+it('keeps confirmed voice policy when only activity history is unavailable', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('/voice')) return Response.json({ state: 'off', available: true })
+    if (url.endsWith('/activity')) return Response.json(settings)
+    return new Response(null, { status: 503 })
+  }))
+  render(<ActivityPanel connection={connection} />)
+  await screen.findByText(/History unavailable/)
+  expect(screen.getByText('Enable voice')).toBeEnabled()
+})

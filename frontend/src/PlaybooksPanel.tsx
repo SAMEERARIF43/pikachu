@@ -271,11 +271,7 @@ export function PlaybooksPanel({ connection, selected, onSelect }: Props) {
   function choose(next?: Playbook) {
     setBook(next)
     setDraft(next)
-    setValues(
-      new Map(
-        next ? variables(next).map((slot) => [slot.name, String(examples[slot.type][0])]) : [],
-      ),
-    )
+    setValues(new Map())
     show(undefined)
     confirm(false)
     block(false)
@@ -491,19 +487,20 @@ export function PlaybooksPanel({ connection, selected, onSelect }: Props) {
                   <p>
                     {dirty
                       ? 'Save or discard edits before previewing.'
-                      : 'The local API checks these example values against the saved version. They are never saved or entered into another app.'}
+                      : 'Choose an example for each variable. Only your selections go to the local preview. Nothing is saved or entered into another app.'}
                   </p>
                   <div className="pb-fields">
                     {variables(book).map((slot) => (
                       <label key={slot.name}>
                         Example for {slot.name}
                         <select
-                          value={values.get(slot.name)}
+                          value={values.get(slot.name) ?? ''}
                           onChange={(e) => {
                             show(undefined)
                             setValues(new Map(values).set(slot.name, e.target.value))
                           }}
                         >
+                          <option value="" disabled>Choose an example</option>
                           {examples[slot.type].map((value) => (
                             <option key={String(value)}>{String(value)}</option>
                           ))}
@@ -513,6 +510,7 @@ export function PlaybooksPanel({ connection, selected, onSelect }: Props) {
                   </div>
                   <button
                     className="primary"
+                    disabled={variables(book).some((slot) => !values.has(slot.name))}
                     onClick={() =>
                       request('Checking targets…', async (api) => {
                         const result = await api.preview(book, values)
