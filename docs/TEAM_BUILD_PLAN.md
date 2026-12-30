@@ -8,16 +8,30 @@
 
 **Implemented** means code exists with component tests. **Integrated** requires the real user flow across the relevant layers. **Hardware-verified** requires a recorded run on a named target OS and device. Mocked IPC, browser previews and compilation alone cannot establish native behavior.
 
-Baseline at [PR #28](https://github.com/SAMEERARIF43/pikachu/pull/28), commit `01d729f`. Update each column independently with evidence. See the [integration report](../history/2026-12-26_integrate-sprint3.md) for the limits of the existing checks.
+Baseline [PR #28](https://github.com/SAMEERARIF43/pikachu/pull/28) (`01d729f`) established the current layout. [PR #49](https://github.com/SAMEERARIF43/pikachu/pull/49) brought `main` to [`a996b65`](https://github.com/SAMEERARIF43/pikachu/commit/a996b658eae9192b6f815c29bba37e31e9723193). PRs #29–#49 have merged. #29 reconciled the roadmap and Tauri paths, and #31 recorded the earlier team checkpoint. Sections 3–6 retain the sprint and exit checklists. A merge alone does not close a verification gate.
 
-| v2 feature | Implemented | Integrated | Hardware-verified |
+**Phase 5 live execution is DISABLED.** The local Northwind preview, approval choices and tray acknowledgement confer no authority to execute actions. Developer B must complete M1 and M4, and both developers must sign off before enabling execution.
+
+### Automated checks and Windows hardware verification
+
+The [Windows verification log](../history/2026-12-30_track-a-windows-verification-a996b65.md) records 31/31 Rust tests on Windows MSVC with zero Rust warnings, 47/47 contract tests and 243/243 frontend tests. **No physical Windows result is recorded for this build.** The seven manual checks remain unverified.
+
+| v2 feature | Implemented | Integration and automated evidence | Windows hardware evidence |
 |---|---|---|---|
-| 0 · Workspace | React workspace and sample | Offline sample and evidence flow tested | Native accessibility pending |
-| 1 · Floating Pebble | Tauri windows, tray, drag and restore | Shell and placement combined in #28 | Click-through, display changes and shortcut conflicts pending |
-| 2 · Activity and coach | Interval API, rolling summaries and scheduled recap | Pending. Panel uses mocked commands and placeholder summaries. Native watcher missing. | Pending |
-| 3 · Offline voice | Adapter pipeline, controls and cancellation tests | Pending. Supply local models, wire indicators and mute, and test queue admission offline. | Microphone and model benchmarks pending |
-| 4 · Playbooks | [PR #25](https://github.com/SAMEERARIF43/pikachu/pull/25) contains contract and API work outside this baseline | Pending layout reconciliation, joint review and native recorder | Pending |
-| 5 · Local agent | Planned | Pending | Pending |
+| 0 · Workspace | Launcher, split-pane evidence and private drafts (#34–#35) | Offline Northwind flow and keyboard controls tested in the frontend | Native accessibility pending |
+| 1 · Floating Pebble | Pet window, tray, placement and click-through (#28, #34–#35) | Shell and placement have native tests | Placement and click-through pending |
+| 2 · Activity and coach | Opt-in Windows watcher, authenticated SQLite WAL ledger, summaries and recap (#30, #32–#33) | Panel uses the API. Tests cover interval acknowledgements, policy, pause, retention and deletion (#40, #44, #49) | Watcher, Privacy Pause and fresh consent pending |
+| 3 · Offline voice | Local adapters, indicators and mute controls (#33, #40, #44) | API and UI controls tested. Model provisioning and offline microphone-to-queue verification remain open | Microphone and local model run pending |
+| 4 · Playbooks | Compiler and store (#25), Studio, one-shot semantic Windows UIA inspection and dry-run resolution (#36–#38) | Studio uses the native bridge. Typed previews, explicit examples and versioned deletion tested (#41, #44). No UIA execution | Approved editor inspection pending |
+| 5 · Local agent | Approval and Stop contracts, Web Crypto validation and schema parity (#39, #42–#43) | Local preview and Stop controls (#45–#48). Workspace IPC reconciles the process-local tray stop on reload (#49). No durable agent execution | Visible and hidden tray stops, reload, acknowledgement and Northwind controls pending |
+
+### Pending Developer B and joint sign-off
+
+- **Developer B · Phase 5 M1** — Issue an Ed25519-signed `ApprovalRecord` for each proposal and verify its exact inputs, target, expiry and revision before consuming a decision.
+- **Developer B · Phase 5 M4** — Persist single-use approval decisions and Stop fences in SQLite WAL. Authenticate the Phase 5 step stream and verify ordered replay across restarts. The existing job ledger and SSE stream cover earlier workflows.
+- **Developer B · Windows** — Resolve the reported `WinError 193` in [`test_start.py`](../backend/api/tests/test_start.py) and verify the startup test on Windows. The Python CI job runs on Ubuntu.
+- **Both · Workspace permissions** — Record joint written sign-off for [`workspace.json`](../backend/native/capabilities/workspace.json). [Developer B’s #37 review](https://github.com/SAMEERARIF43/pikachu/pull/37#pullrequestreview-6533614904) approves only the four teaching and read-only resolution permissions. Confirm both owners’ sign-off for #37 and [#49](https://github.com/SAMEERARIF43/pikachu/pull/49) (`allow-stop-status`, `allow-acknowledge-stop`). These grants apply only to the `main` window.
+- **Both · Milestone 3.5** — Confirm the [cursor sequence](../history/2026-12-29_track-b-privacy-ledger-hardening.md) end to end. The queued receipt reports 1, a fresh client replays from 0, and replay after 1 starts at 2. Verify offline voice admission, false-wake rejection, zero audio persistence and cancellation on mute or Privacy Pause. Record the watcher-to-recap run before enabling live teaching.
 
 ## 0. What we're building (one paragraph)
 
