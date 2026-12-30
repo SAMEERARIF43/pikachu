@@ -12,20 +12,32 @@ Agent: @Codex  ·  Date: 2026-12-30 14:03 PKT
 | Frontend | 243/243 passed across 23 test files | [Web and contracts job](https://github.com/SAMEERARIF43/pikachu/actions/runs/52715296118/job/163147281678) |
 
 ## Found
-No physical test outcomes or observations were supplied for this commit. Windows version, device and run date are unrecorded. All seven checks are unverified. Automated results cannot establish desktop behavior.
 
-| # | Physical Windows check | Result |
-|---|---|---|
-| 1 | Companion placement and click-through | Unverified |
-| 2 | Opt-in Activity watcher and Privacy Pause | Unverified |
-| 3 | Approved editor semantic UIA inspection, no execution | Unverified |
-| 4 | Tray **Stop Active Work** with workspace visible | Unverified |
-| 5 | Missed tray stop with workspace hidden, then webview reload | Unverified |
-| 6 | Explicit acknowledgement and fresh watcher consent | Unverified |
-| 7 | Offline Northwind Approval Preview and Stop/Kill surfaces | Unverified |
+### Physical Windows run
+
+**Pending at `a996b65`. All seven checks are UNTESTED / UNVERIFIED.** Automated tests cannot establish physical desktop behavior.
+
+- Run date and time zone — Pending
+- Windows edition, version and build — Pending
+- Device and display setup — Pending
+- Tester — Pending
+
+After the run, replace a result with PASS or FAIL only for a check you performed. Record the observed behavior in the same row. Leave unchecked items UNTESTED / UNVERIFIED.
+
+| # | Physical Windows check | Result | Observations |
+|---|---|---|---|
+| 1 | Companion placement and click-through | UNTESTED / UNVERIFIED | — |
+| 2 | Opt-in Activity watcher and Privacy Pause | UNTESTED / UNVERIFIED | — |
+| 3 | Approved editor semantic UIA inspection, no execution | UNTESTED / UNVERIFIED | — |
+| 4 | Tray **Stop Active Work** with workspace visible | UNTESTED / UNVERIFIED | — |
+| 5 | Missed tray stop with workspace hidden, then webview reload | UNTESTED / UNVERIFIED | — |
+| 6 | Explicit acknowledgement and fresh watcher consent | UNTESTED / UNVERIFIED | — |
+| 7 | Offline Northwind Approval Preview and Stop/Kill surfaces | UNTESTED / UNVERIFIED | — |
+
+### Open items
 
 - The #49 code review identified two follow-ups for Developer A. Keep Privacy Pause accessible during a pending resume and apply policy denial immediately if native suspension stalls. These are code-review findings, separate from the manual results.
-- **Phase 5 live execution is DISABLED.** Acknowledging a local tray stop grants no execution approval.
+- **Phase 5 live execution is DISABLED.** It requires M1 signed approval records, the M4 durable approval/Stop ledger and authenticated stream, joint written `workspace.json` sign-off for #37 and #49, and documented passes on checks 1–7. Acknowledging a local tray stop grants no execution approval.
 
 ## Next
 - @Developer-A should record the device, Windows version, run date and observed outcome for each check at this commit. Keep failures and untested cases explicit.
