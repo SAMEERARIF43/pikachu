@@ -21,7 +21,7 @@ const settings = {
   enabled: true, paused: false, labels: false, generation: 'a'.repeat(32),
   kill_switch: false, preserves_pause_on_delete: true,
 }
-function serve(change: (request: RequestInit) => Promise<Response>) {
+function serve(change: (request: RequestInit) => Promise<Response>, initial = settings) {
   const api = vi.fn(async (url: string, request: RequestInit) => {
     if (url.endsWith('/voice/mute')) return Response.json({ state: 'muted', available: true })
     if (url.endsWith('/voice')) return Response.json({ state: 'off', available: true })
@@ -34,7 +34,7 @@ function serve(change: (request: RequestInit) => Promise<Response>) {
       return Response.json([
         { day: '2026-01-01', active_minutes: 5, afk_minutes: 1, suggestion: 'Take breaks' },
       ])
-    return Response.json(settings)
+    return Response.json(initial)
   })
   vi.stubGlobal('fetch', api)
   render(<ActivityPanel watcherPermit={readyTray} connection={connection} />)
@@ -633,4 +633,87 @@ it('keeps Privacy Pause available while a disable is waiting on native suspensio
   await act(async () => finish(true))
   expect(screen.getByText('Privacy Pause confirmed')).toBeVisible()
   expect(change).toHaveBeenCalledTimes(2)
+})
+
+it.each([true, false])('lets Privacy Pause preempt a pending resume (tracking enabled: %s)', async (enabled) => {
+  const paused = { ...settings, enabled, paused: true }
+  let finish!: (response: Response) => void
+  const resume = new Promise<Response>((resolve) => { finish = resolve })
+  const patch = vi.fn(async (req: RequestInit) =>
+    JSON.parse(String(req.body)).paused === false
+      ? resume
+      : Response.json({ ...paused, generation: 'c'.repeat(32) }),
+  )
+  const api = serve(patch, paused)
+  const action = enabled ? 'Resume tracking' : 'End Privacy Pause'
+  await screen.findByText(/Take breaks/)
+  fireEvent.change(screen.getByLabelText('Allowed apps'), { target: { value: 'paint' } })
+  fireEvent.click(screen.getByText(action))
+  await waitFor(() => expect(patch).toHaveBeenCalledOnce())
+
+  const pause = screen.getByRole('button', { name: 'Privacy Pause' })
+  expect(pause).toBeEnabled()
+  vi.mocked(invoke).mockClear()
+  fireEvent.click(pause)
+  expect(invoke).toHaveBeenCalledWith('watch_control', { generation: null, labels: false })
+  expect(api).toHaveBeenCalledWith(connection.base + '/v1/voice/mute', expect.objectContaining({ method: 'POST' }))
+  expect(patch).toHaveBeenLastCalledWith(expect.objectContaining({
+    method: 'PATCH', body: JSON.stringify({ paused: true, generation: settings.generation }),
+  }))
+  await screen.findByText('Privacy Pause confirmed')
+
+  const generation = 'b'.repeat(32)
+  await act(async () => finish(Response.json({ ...paused, paused: false, generation })))
+  expect(screen.getByText('Privacy Pause confirmed')).toBeVisible()
+  expect(screen.getByText(action)).toBeEnabled()
+  expect(invoke).not.toHaveBeenCalledWith('watch_control', expect.objectContaining({ generation }))
+  expect(invoke).not.toHaveBeenCalledWith('watch_sample', expect.anything())
+})
+
+it.each([
+  ['refresh', 'reject'],
+  ['revoke labels', 'resolve'],
+  ['revoke labels', 'reject'],
+  ['pause', 'reject'],
+])('applies policy denial during %s before native suspension can %s', async (action, outcome) => {
+  let current = { ...settings, labels: true }
+  let voice = 'listening'
+  const api = vi.fn(async (url: string, req: RequestInit) => {
+    if (url.endsWith('/voice/mute')) voice = 'muted'
+    if (url.includes('/voice')) return Response.json({ state: voice, available: true })
+    if (!url.endsWith('/activity')) return Response.json([])
+    if (req.method === 'PATCH') {
+      current = { ...current, ...JSON.parse(String(req.body)), generation: crypto.randomUUID().replaceAll('-', '') }
+    }
+    return Response.json(current)
+  })
+  vi.stubGlobal('fetch', api)
+  vi.mocked(invoke).mockImplementation(async (name) => name === 'watch_control' ? true : null)
+  render(<ActivityPanel watcherPermit={readyTray} connection={connection} />)
+  fireEvent.change(await screen.findByLabelText('Allowed apps'), { target: { value: 'paint' } })
+  fireEvent.click(screen.getByText('Start local watcher'))
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('watch_sample', { generation: current.generation }))
+  await screen.findByText('Listening')
+
+  let settle!: () => void
+  vi.mocked(invoke).mockClear().mockReturnValueOnce(new Promise<boolean>((resolve, reject) => {
+    settle = () => outcome === 'reject' ? reject(Error('IPC failed')) : resolve(true)
+  }))
+  current = { ...current, kill_switch: true }
+  fireEvent.click(action === 'revoke labels' ? screen.getByRole('checkbox')
+    : screen.getByText(action === 'pause' ? 'Privacy Pause' : 'Refresh activity'))
+  await screen.findByText(/Capture disabled by local policy/)
+  expect(invoke).toHaveBeenCalledWith('watch_control', { generation: null, labels: false })
+  await screen.findByText('Microphone muted')
+  expect(api.mock.calls.filter(([url]) => url.endsWith('/voice/mute'))).toHaveLength(1)
+  if (action === 'pause') expect(screen.getByText(/Pause pending confirmation/)).toBeVisible()
+  else expect(screen.getByText('Start local watcher')).toBeDisabled()
+  if (action === 'revoke labels') expect(screen.getByRole('checkbox')).not.toBeChecked()
+
+  await act(async () => settle())
+  expect(screen.getByText(/Capture disabled by local policy/)).toBeVisible()
+  if (action === 'pause') expect(screen.getByText('Retry pause')).toBeEnabled()
+  else expect(screen.getByText('Start local watcher')).toBeDisabled()
+  expect(screen.queryByText('Enable voice')).toBeNull()
+  expect(invoke).not.toHaveBeenCalledWith('watch_sample', expect.anything())
 })
