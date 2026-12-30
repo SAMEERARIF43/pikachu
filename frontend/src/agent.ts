@@ -74,6 +74,9 @@ export type ListenerHealth = 'initializing' | 'connected' | 'unavailable'
 export class AgentDemo {
   private health: ListenerHealth | undefined
   private trayPending = false
+  private trayRevision = 0
+  // A start may cross awaits only while the same healthy tray session is current.
+  watcherPermit = () => (this.canRun ? this.trayRevision : null)
   listenerHealth = () => this.health
   get canRun() {
     return this.health === undefined || (this.health === 'connected' && !this.trayPending)
@@ -81,6 +84,7 @@ export class AgentDemo {
   setListenerHealth(health: ListenerHealth, pending = this.trayPending) {
     if (this.health === undefined || (this.health === health && pending === this.trayPending))
       return
+    this.trayRevision++
     this.health = health
     this.trayPending = pending
     // A routine focus check blocks decisions without stopping an idle preview.

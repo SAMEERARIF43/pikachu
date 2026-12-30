@@ -6,7 +6,9 @@ import { useVoice } from './voice'
 import { ActivityClient, control, type Controls, type Changes } from './activity'
 
 type HistoryData = Awaited<ReturnType<ActivityClient['historyData']>>
+type Update = { kind: 'enable' | 'reduce' | 'pause' | 'delete' }
 type Props = {
+  watcherPermit: () => number | null
   connection: Connection | null
   visible?: boolean
   compact?: boolean
@@ -15,6 +17,7 @@ type Props = {
 }
 
 export function ActivityPanel({
+  watcherPermit,
   connection,
   visible = true,
   compact = false,
@@ -24,7 +27,13 @@ export function ActivityPanel({
   const api = useMemo(() => connection && new ActivityClient(connection), [connection])
   const [settings, setSettings] = useState<Controls>()
   const [history, setHistory] = useState<HistoryData>()
-  const [busy, setBusy] = useState('')
+  const [pending, setPending] = useState<Update>()
+  const busy = pending
+    ? pending.kind === 'pause' ? 'Pause pending confirmation' : 'Waiting for confirmation…'
+    : ''
+  const pauseBusy = pending?.kind === 'pause' || pending?.kind === 'delete'
+  const settingsBusy = pauseBusy || pending?.kind === 'reduce'
+  const trayBlocked = watcherPermit() === null
   const [error, setError] = useState('')
   const [apps, setApps] = useState('')
   const [project, setProject] = useState('')
@@ -32,7 +41,7 @@ export function ActivityPanel({
   const [retry, setRetry] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const samples = useRef<AbortController | null>(null)
-  const locked = useRef(false)
+  const locked = useRef<Update | null>(null)
   const mounted = useRef(false)
   const read = useRef(0)
   const trayEpoch = useRef(0)
@@ -188,14 +197,38 @@ export function ActivityPanel({
   }, [api, visible])
 
   async function update(change: Changes | 'delete', selected = project) {
-    if (!api || locked.current) return
-    locked.current = true
+    const pause = change !== 'delete' && change.paused === true
+    const reducing =
+      change !== 'delete' &&
+      change.enabled !== true &&
+      change.labels !== true &&
+      change.paused !== false &&
+      (pause || change.enabled === false || change.labels === false)
+    // Pause, disable and label removal may preempt a pending opt-in.
+    if (!api) return
+    const pendingKind = locked.current?.kind
+    if (
+      pendingKind &&
+      !(reducing && pendingKind === 'enable') &&
+      !(pause && pendingKind === 'reduce')
+    ) return
+    const op: Update = {
+      kind: change === 'delete' ? 'delete' : pause ? 'pause' : reducing ? 'reduce' : 'enable',
+    }
+    const permit = watcherPermit()
+    if (op.kind === 'enable' && permit === null) return
     const epoch = trayEpoch.current
+    const canStart = () =>
+      mounted.current &&
+      locked.current === op &&
+      epoch === trayEpoch.current &&
+      permit !== null &&
+      permit === watcherPermit()
+    locked.current = op
     read.current++
     setConfirm(false)
     setError('')
-    const pause = change !== 'delete' && change.paused === true
-    setBusy(pause ? 'Pause pending confirmation' : 'Waiting for confirmation…')
+    setPending(op)
     try {
       const reset = suspend()
       if (change !== 'delete' && change.paused) {
@@ -230,16 +263,27 @@ export function ActivityPanel({
         setSettings(undefined)
         setSettings(await api.controls())
       } else {
-        await reset
-        if (!mounted.current || epoch !== trayEpoch.current) return
-        const next = await api.controls(change, settings?.generation)
-        if (!mounted.current) return
+        // Revocation must reach the API even if native suspension stalls or fails.
+        let next: Controls
+        if (reducing) {
+          const [confirmed] = await Promise.all([api.controls(change, settings?.generation), reset])
+          next = confirmed
+        } else {
+          await reset
+          if (!canStart()) return
+          next = await api.controls(change, settings?.generation)
+        }
+        if (!mounted.current || locked.current !== op) return
         setSettings(next)
-        if (epoch !== trayEpoch.current) return
+        if (!canStart() || (reducing && !running)) return
         setProject(next.labels && !next.paused ? selected : '')
         if (!next.blocked && next.enabled && !next.paused && next.generation) {
           const supported = await control(next.generation, next.labels, selected, apps)
-          if (!mounted.current || epoch !== trayEpoch.current) return
+          if (!canStart()) {
+            // A health check may have invalidated a control call already in native code.
+            if (supported && mounted.current && locked.current === op) await control()
+            return
+          }
           if (supported) start(api, next.generation)
           else setError('Native capture unavailable. Use the Windows desktop app.')
         }
@@ -247,6 +291,7 @@ export function ActivityPanel({
       setRetry(false)
       if (!history && change !== 'delete') void loadHistory(api, ++read.current)
     } catch {
+      if (locked.current !== op) return
       if (!pause) setSettings(undefined)
       setRetry(pause)
       setError(
@@ -255,8 +300,10 @@ export function ActivityPanel({
           : 'Capture suspended. Change unconfirmed. Refresh and retry.',
       )
     } finally {
-      locked.current = false
-      setBusy('')
+      if (locked.current === op) {
+        locked.current = null
+        setPending(undefined)
+      }
     }
   }
 
@@ -275,12 +322,12 @@ export function ActivityPanel({
           ? 'Capture disabled by local policy'
           : 'Local capture off')
   const pauseButton = retry ? (
-    <button disabled={!!busy} onClick={() => update({ paused: true })}>
+    <button disabled={pauseBusy} onClick={() => update({ paused: true })}>
       Retry pause
     </button>
   ) : (
     (!settings?.paused || (compact && !visible)) && (
-      <button disabled={!api || !!busy} onClick={() => update({ paused: true })}>
+      <button disabled={!api || pauseBusy} onClick={() => update({ paused: true })}>
         <ShieldCheck />
         Privacy Pause
       </button>
@@ -360,7 +407,7 @@ export function ActivityPanel({
               </button>
             )}
             {visible && voice.canEnable && settings && !settings.blocked && !settings.paused && !busy && !retry && (
-              <button onClick={() => void voice.send('enable')}>Enable voice</button>
+              <button disabled={trayBlocked} onClick={() => void voice.send('enable')}>Enable voice</button>
             )}
             {visible && (voice.active || voice.muted) && !voice.pending && (
               <button onClick={() => void voice.send('disable')}>Disable voice</button>
@@ -375,7 +422,7 @@ export function ActivityPanel({
             <div role="status">{captureStatus}</div>
             {pauseButton}
           </div>
-          <fieldset className="capture-options" disabled={!!busy}>
+          <fieldset className="capture-options" disabled={settingsBusy}>
             {visible && !retry && (
               <>
                 {settings && (
@@ -389,6 +436,7 @@ export function ActivityPanel({
                         Allowed apps
                         <select
                           aria-label="Allowed apps"
+                          disabled={!!busy}
                           value={apps}
                           onChange={(e) => setApps(e.target.value)}
                         >
@@ -400,11 +448,11 @@ export function ActivityPanel({
                       </label>
                     )}
                     {!settings.enabled && settings.paused && !settings.blocked && (
-                      <button onClick={() => update({ paused: false })}>End Privacy Pause</button>
+                      <button disabled={trayBlocked || !!busy} onClick={() => update({ paused: false })}>End Privacy Pause</button>
                     )}
                     {!running && (settings.enabled || !settings.paused) && (
                       <button
-                        disabled={!apps || settings.blocked}
+                        disabled={!apps || settings.blocked || trayBlocked || !!busy}
                         onClick={() => update({ enabled: true, paused: false })}
                       >
                         {!settings.enabled
@@ -423,7 +471,10 @@ export function ActivityPanel({
                       <input
                         type="checkbox"
                         checked={settings.labels}
-                        disabled={!settings.enabled || (!running && !settings.paused)}
+                        disabled={
+                          !settings.labels &&
+                          (trayBlocked || !!busy || !settings.enabled || (!running && !settings.paused))
+                        }
                         onChange={() => update({ labels: !settings.labels })}
                       />{' '}
                       Include approved project labels (optional)
@@ -437,6 +488,7 @@ export function ActivityPanel({
                         Editor project
                         <select
                           aria-label="Editor project"
+                          disabled={trayBlocked || !!busy}
                           value={project}
                           onChange={(e) => update({ labels: true }, e.target.value)}
                         >
@@ -446,7 +498,7 @@ export function ActivityPanel({
                         </select>
                       </label>
                     )}
-                    <button onClick={() => setConfirm(true)}>Delete activity history</button>
+                    <button disabled={!!busy} onClick={() => setConfirm(true)}>Delete activity history</button>
                     {confirm && (
                       <>
                         <p>Delete all intervals and recaps permanently?</p>
@@ -456,7 +508,7 @@ export function ActivityPanel({
                     )}
                   </>
                 )}
-                <button onClick={refresh}>Refresh activity</button>
+                <button disabled={!!busy} onClick={refresh}>Refresh activity</button>
               </>
             )}
           </fieldset>

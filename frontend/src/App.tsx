@@ -643,7 +643,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
           )}
           {page === 'playbooks' && <PlaybooksPanel key={"playbooks-" + config.scope} connection={remote ? config : null}
             selected={playbook} onSelect={selectBook} />}
-          <ActivityPanel onMicRisk={setMicRisk} onSignal={setSignal} key={config.scope} connection={remote ? config : null}
+          <ActivityPanel watcherPermit={preview.agent.watcherPermit} onMicRisk={setMicRisk} onSignal={setSignal} key={config.scope} connection={remote ? config : null}
             visible={page === 'tracking' || (page === 'launcher' && compactTracking)}
             compact={page === 'launcher'} />
           {page === 'launcher' && (

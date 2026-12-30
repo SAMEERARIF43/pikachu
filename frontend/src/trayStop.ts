@@ -42,9 +42,14 @@ export function useTrayStop(agent: AgentDemo, onTray: () => void) {
     let epoch = 0
     let signaled = false
     let reviewed: number | undefined
-    let acknowledging = false
+    let ackTimer: ReturnType<typeof setTimeout> | undefined
 
-    function publish(health: ListenerHealth) {
+    function endAck() {
+      clearTimeout(ackTimer)
+      ackTimer = undefined
+    }
+
+    function publish(health: ListenerHealth, timedOut = false) {
       const pending = latest && !latest.acknowledged ? latest.stop_generation : undefined
       agent.setListenerHealth(health, pending !== undefined)
       const notice = pending
@@ -55,7 +60,8 @@ export function useTrayStop(agent: AgentDemo, onTray: () => void) {
         setView({
           notice:
             notice +
-            ' Tray notifications unavailable · Approvals blocked. Local previews suspended.',
+            (timedOut ? ' Stop acknowledgement timed out.' : ' Tray notifications unavailable.') +
+            ' Approvals blocked. Local previews suspended.',
           action: { label: 'Retry tray connection', run: reconnect },
         })
       } else if (health === 'initializing') {
@@ -123,18 +129,24 @@ export function useTrayStop(agent: AgentDemo, onTray: () => void) {
       )
         return
       reviewed = generation
-      acknowledging = true
       const ticket = ++epoch
       publish('initializing')
+      // A timeout leaves the result unknown. Only a fresh status read can reconcile it.
+      ackTimer = setTimeout(() => {
+        if (disposed || ticket !== epoch) return
+        ++epoch
+        endAck()
+        publish('unavailable', true)
+      }, 5000)
       try {
         const ok = await invoke<unknown>('acknowledge_stop', { stop_generation: generation })
         if (disposed || ticket !== epoch) return
-        acknowledging = false
+        endAck()
         if (ok !== true) return publish('unavailable')
         await read()
       } catch {
         if (disposed || ticket !== epoch) return
-        acknowledging = false
+        endAck()
         publish('unavailable')
       }
     }
@@ -143,7 +155,7 @@ export function useTrayStop(agent: AgentDemo, onTray: () => void) {
       if (disposed) return
       if (payload === 'check_status') {
         // Events carry no authority to resume. Halt synchronously, then consult the latch.
-        acknowledging = false
+        endAck()
         signaled = true
         halt()
         if (remove) void read()
@@ -159,8 +171,8 @@ export function useTrayStop(agent: AgentDemo, onTray: () => void) {
       latest = payload
       source = 'Stopped from system tray'
       halt(payload.requested_at_utc)
-      if (acknowledging) {
-        acknowledging = false
+      if (ackTimer !== undefined) {
+        endAck()
         ++epoch
         publish('connected')
       } else publish(agent.listenerHealth()!)
@@ -181,7 +193,7 @@ export function useTrayStop(agent: AgentDemo, onTray: () => void) {
     }
 
     function reconnect() {
-      if (disposed || acknowledging) return
+      if (disposed || ackTimer !== undefined) return
       if (remove) void read()
       else if (agent.listenerHealth() === 'unavailable') void attach()
     }
@@ -194,6 +206,7 @@ export function useTrayStop(agent: AgentDemo, onTray: () => void) {
     document.addEventListener('visibilitychange', visible)
     return () => {
       disposed = true
+      endAck()
       window.removeEventListener('online', reconnect)
       window.removeEventListener('focus', reconnect)
       document.removeEventListener('visibilitychange', visible)

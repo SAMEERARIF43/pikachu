@@ -402,3 +402,37 @@ it('keeps the new stop latched when a workspace signal interrupts an acknowledge
   expect(button('Start local preview')).toBeDisabled()
   expect(native.ack).toHaveBeenCalledOnce()
 })
+
+it.each(['manual', 'online'])('reconciles a timed-out acknowledgement via %s without resending', async (how) => {
+  native.active = true
+  native.status.mockResolvedValueOnce(record(12)).mockResolvedValueOnce(record(12, true))
+  let finish!: (ok: boolean) => void
+  native.ack.mockReturnValueOnce(new Promise<boolean>((resolve) => { finish = resolve }))
+  render(<TrayPreview />)
+  const ack = await screen.findByRole('button', { name: 'Acknowledge stop 12' })
+  vi.useFakeTimers()
+  try {
+    fireEvent.click(ack)
+    expect(button('Start local preview')).toBeDisabled()
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(screen.getByText(/timed out/i)).toHaveTextContent(/approvals blocked/i)
+    expect(button('Retry tray connection')).toBeEnabled()
+    expect(button('Start local preview')).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
+    expect(native.status).toHaveBeenCalledOnce()
+    if (how === 'manual') {
+      await act(async () => finish(true))
+      expect(native.status).toHaveBeenCalledOnce()
+      expect(button('Start local preview')).toBeDisabled()
+      await act(async () => { fireEvent.click(button('Retry tray connection')) })
+    } else {
+      await act(async () => { fireEvent(window, new Event('online')) })
+      await act(async () => finish(false))
+    }
+    expect(button('Start local preview')).toBeEnabled()
+    expect(native.status).toHaveBeenCalledTimes(2)
+    expect(native.ack).toHaveBeenCalledOnce()
+  } finally {
+    vi.useRealTimers()
+  }
+})
