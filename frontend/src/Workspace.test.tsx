@@ -324,3 +324,35 @@ it('preserves a failed server deletion and offers a retry', async () => {
   click('Confirm delete')
   await screen.findByText('Job deleted.')
 })
+
+it('keeps API memory isolated from preview and blocks writes from this window in temporary mode', async () => {
+  const api = await start()
+  api.state.rows = [{ id: 'server-id', kind: 'fact', value: 'Workspace fact' }]
+  click('Memory')
+  await screen.findByText('Workspace fact')
+  expect(screen.getByText('Workspace API')).toBeVisible()
+  expect(screen.queryByText('Northwind sample')).toBeNull()
+  expect(screen.getByText('Not reported by API')).toBeVisible()
+  fill('New memory', 'Unsaved')
+  fireEvent.click(screen.getByLabelText('Temporary mode'))
+  expect(button('Edit')).toBeDisabled()
+  expect(button('Add')).toBeDisabled()
+  fireEvent.submit(screen.getByLabelText('New memory').closest('form')!)
+  expect(api.requests().filter(([, path]) => path === '/v1/memory')).toEqual([['GET', '/v1/memory']])
+  expect(button('Forget')).toBeEnabled()
+  fireEvent.click(screen.getByLabelText('Temporary mode'))
+  expect(screen.getByLabelText('New memory')).toHaveValue('')
+  expect(button('Edit')).toBeEnabled()
+})
+
+it('defaults permanent API deletion to the safe keyboard choice', async () => {
+  const api = await start()
+  api.state.rows = [{ id: 'm1', kind: 'preference', value: 'Keep this preference' }]
+  click('Memory')
+  await screen.findByText('Keep this preference')
+  click('Forget')
+  expect(button('Cancel')).toHaveFocus()
+  await userEvent.setup().keyboard('{Enter}')
+  expect(button('Edit')).toHaveFocus()
+  expect(api.requests()).not.toContainEqual(['DELETE', '/v1/memory/m1'])
+})

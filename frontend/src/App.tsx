@@ -39,6 +39,7 @@ import { Diagnostics } from './Diagnostics'
 import { Consent } from './Consent'
 import { ActivityPanel } from './ActivityPanel'
 import { MemoryPanel } from './Memory'
+import { PreviewMemory } from './previewMemory'
 import { HistoryActions } from './History'
 import { ApiRunner } from './apiRunner'
 import { RunnerSettings, readConfig } from './RunnerSettings'
@@ -188,6 +189,8 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
   const pet = [...pack, ...library].find((item) => item.id === prefs.petId) ?? pebble
   const patch = (p: Partial<Preferences>) => set((old) => ({ ...old, ...p }))
   const [page, go] = useState<Page>(prefs.ready ? 'launcher' : 'welcome')
+  const [previewMemory] = useState(() => new PreviewMemory())
+  const [temporaryMemory, setTemporaryMemory] = useState(false)
   const [panel, show] = useState<'Appearance' | 'Connections' | 'Memory' | 'Diagnostics'>(
     'Appearance',
   )
@@ -699,7 +702,12 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
               ) : panel === 'Connections' ? (
                 <Consent key={config.scope} api={remote?.workspace} />
               ) : panel === 'Memory' ? (
-                <MemoryPanel key={config.scope} api={remote?.workspace} />
+                <MemoryPanel
+                  key={remote ? config.scope : 'preview'}
+                  api={remote?.workspace ?? previewMemory}
+                  temporary={temporaryMemory}
+                  onTemporaryChange={setTemporaryMemory}
+                />
               ) : (
                 <>
                   {gallery}
