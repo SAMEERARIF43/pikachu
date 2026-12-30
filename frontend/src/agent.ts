@@ -69,18 +69,28 @@ async function haltSample(command: JobStop, job: Job) {
   )
 }
 
-type ListenerHealth = 'initializing' | 'connected' | 'unavailable'
+export type ListenerHealth = 'initializing' | 'connected' | 'unavailable'
 
 export class AgentDemo {
   private health: ListenerHealth | undefined
+  private trayPending = false
+  private trayRevision = 0
+  // A start may cross awaits only while the same healthy tray session is current.
+  watcherPermit = () => (this.canRun ? this.trayRevision : null)
   listenerHealth = () => this.health
   get canRun() {
-    return this.health === undefined || this.health === 'connected'
+    return this.health === undefined || (this.health === 'connected' && !this.trayPending)
   }
-  setListenerHealth(health: ListenerHealth) {
-    if (this.health === undefined || this.health === health) return
+  setListenerHealth(health: ListenerHealth, pending = this.trayPending) {
+    if (this.health === undefined || (this.health === health && pending === this.trayPending))
+      return
+    this.trayRevision++
     this.health = health
-    if (!this.canRun) this.stop('workspace')
+    this.trayPending = pending
+    // A routine focus check blocks decisions without stopping an idle preview.
+    // An in-flight decision must be invalidated even if the check succeeds immediately.
+    if (health === 'unavailable' || pending || (health === 'initializing' && this.run?.busy))
+      this.stop('workspace')
     this.listeners.forEach((listener) => listener())
   }
 

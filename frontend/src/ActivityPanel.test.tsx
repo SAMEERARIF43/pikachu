@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ActivityPanel } from './ActivityPanel'
+import { AgentDemo } from './agent'
 import { App } from './App'
 import { invoke } from '@tauri-apps/api/core'
 
@@ -14,6 +15,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.clearAllMocks()
 })
+const readyTray = () => 0
 const connection = { base: 'http://127.0.0.1:8000', token: 'fixture', scope: 'test' }
 const settings = {
   enabled: true, paused: false, labels: false, generation: 'a'.repeat(32),
@@ -35,7 +37,7 @@ function serve(change: (request: RequestInit) => Promise<Response>) {
     return Response.json(settings)
   })
   vi.stubGlobal('fetch', api)
-  render(<ActivityPanel connection={connection} />)
+  render(<ActivityPanel watcherPermit={readyTray} connection={connection} />)
   return api
 }
 
@@ -156,7 +158,7 @@ it('binds the native watcher to acknowledged opt-in and a separately selected pr
   vi.mocked(invoke).mockImplementation(async (command) =>
     command === 'watch_control' ? true : null,
   )
-  render(<ActivityPanel connection={connection} />)
+  render(<ActivityPanel watcherPermit={readyTray} connection={connection} />)
   expect(await screen.findByText('Start local watcher')).toBeDisabled()
   fireEvent.change(screen.getByLabelText('Allowed apps'), { target: { value: 'notepad' } })
   fireEvent.click(screen.getByText('Start local watcher'))
@@ -204,7 +206,7 @@ async function startWatcher(ack: unknown, retained: string | null = null) {
   vi.mocked(invoke).mockImplementation(async (command) =>
     command === 'watch_sample' ? [current.generation, 120, false, 'editor', null] : true,
   )
-  render(<ActivityPanel connection={connection} />)
+  render(<ActivityPanel watcherPermit={readyTray} connection={connection} />)
   fireEvent.change(await screen.findByLabelText('Allowed apps'), { target: { value: 'paint' } })
   fireEvent.click(screen.getByText('Start local watcher'))
   return fetcher
@@ -254,7 +256,7 @@ it('blocks deletion on legacy servers that could clear a concurrent pause', asyn
     Response.json(url.endsWith('/activity') ? { ...settings, paused, preserves_pause_on_delete: undefined } : []),
   )
   vi.stubGlobal('fetch', fetcher)
-  render(<ActivityPanel connection={connection} />)
+  render(<ActivityPanel watcherPermit={readyTray} connection={connection} />)
   fireEvent.click(await screen.findByText('Delete activity history'))
   paused = true
   fireEvent.click(screen.getByText('Confirm deletion'))
@@ -272,7 +274,7 @@ it('allows confirmed deletion without resuming a paused workspace', async () => 
     return Response.json(url.endsWith('/activity') ? current : [])
   })
   vi.stubGlobal('fetch', fetcher)
-  render(<ActivityPanel connection={connection} />)
+  render(<ActivityPanel watcherPermit={readyTray} connection={connection} />)
   fireEvent.click(await screen.findByText('Delete activity history'))
   fireEvent.click(screen.getByText('Confirm deletion'))
   await screen.findByText('End Privacy Pause')
@@ -310,7 +312,7 @@ function voiceFixture(available = true) {
     return Response.json([])
   })
   vi.stubGlobal('fetch', fetcher)
-  render(<ActivityPanel connection={connection} onSignal={onSignal} onMicRisk={onMicRisk} compact />)
+  render(<ActivityPanel watcherPermit={readyTray} connection={connection} onSignal={onSignal} onMicRisk={onMicRisk} compact />)
   return { fetcher, onSignal, onMicRisk, process: () => { state = 'processing' } }
 }
 
@@ -351,7 +353,7 @@ it('hides voice enablement under the operator switch even when models are availa
     if (url.endsWith('/voice')) return Response.json({ state: 'off', available: true })
     return Response.json(url.endsWith('/activity') ? { ...settings, kill_switch: true } : [])
   }))
-  render(<ActivityPanel connection={connection} />)
+  render(<ActivityPanel watcherPermit={readyTray} connection={connection} />)
   await screen.findByText('Voice off')
   await screen.findByText('Delete activity history')
   expect(screen.queryByText('Enable voice')).toBeNull()
@@ -371,12 +373,12 @@ it('keeps mute visible after a failed stop without claiming Privacy Pause', asyn
       return Response.json({ available: true, state: muted ? 'stop_unconfirmed' : 'processing' })
     return Response.json(url.endsWith('/activity') ? { ...settings, paused: true } : [])
   }))
-  const { rerender } = render(<ActivityPanel connection={connection} />)
+  const { rerender } = render(<ActivityPanel watcherPermit={readyTray} connection={connection} />)
   await screen.findByText('Processing')
   expect(screen.queryByText('Privacy Pause confirmed')).toBeNull()
   fireEvent.click(screen.getByText('Mute Microphone'))
   await screen.findByText(/Mute unconfirmed/)
-  rerender(<ActivityPanel connection={connection} visible={false} />)
+  rerender(<ActivityPanel watcherPermit={readyTray} connection={connection} visible={false} />)
   expect(screen.getByText('Mute Microphone')).toBeEnabled()
   expect(screen.queryByText('Privacy Pause confirmed')).toBeNull()
 })
@@ -392,9 +394,9 @@ it('lets mute preempt startup and ignores a late listening response', async () =
   })
   vi.stubGlobal('fetch', fetcher)
   const onSignal = vi.fn()
-  const { rerender } = render(<ActivityPanel connection={connection} visible={false} />)
+  const { rerender } = render(<ActivityPanel watcherPermit={readyTray} connection={connection} visible={false} />)
   expect(fetcher).not.toHaveBeenCalled()
-  rerender(<ActivityPanel connection={connection} onSignal={onSignal} />)
+  rerender(<ActivityPanel watcherPermit={readyTray} connection={connection} onSignal={onSignal} />)
   fireEvent.click(await screen.findByText('Enable voice'))
   fireEvent.click(screen.getByText('Mute Microphone'))
   await screen.findByText('Microphone muted')
@@ -413,7 +415,7 @@ it('keeps compact pause available after confirmation and does not poll on open',
     return Response.json([])
   })
   vi.stubGlobal('fetch', fetcher)
-  render(<ActivityPanel connection={connection} visible={false} compact />)
+  render(<ActivityPanel watcherPermit={readyTray} connection={connection} visible={false} compact />)
   expect(fetcher).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Privacy Pause' }))
   expect(fetcher.mock.calls.some(([url]) => url.endsWith('/voice/mute'))).toBe(true)
@@ -431,7 +433,7 @@ it.each([
     if (url.endsWith('/voice')) return Response.json({ state: 'off', available: true })
     return Response.json(url.endsWith('/activity') ? { ...settings, ...policy } : [])
   }))
-  render(<ActivityPanel connection={connection} />)
+  render(<ActivityPanel watcherPermit={readyTray} connection={connection} />)
   await screen.findByText('Voice off')
   fireEvent.change(await screen.findByLabelText('Allowed apps'), { target: { value: 'paint' } })
   expect(screen.getByText('Start local watcher')).toBeDisabled()
@@ -464,7 +466,171 @@ it('keeps confirmed voice policy when only activity history is unavailable', asy
     if (url.endsWith('/activity')) return Response.json(settings)
     return new Response(null, { status: 503 })
   }))
-  render(<ActivityPanel connection={connection} />)
+  render(<ActivityPanel watcherPermit={readyTray} connection={connection} />)
   await screen.findByText(/History unavailable/)
   expect(screen.getByText('Enable voice')).toBeEnabled()
+})
+
+it('discards a pre-stop watcher start even when consent returns after tray acknowledgement', async () => {
+  let complete!: (response: Response) => void
+  const consent = vi.fn(() => new Promise<Response>((resolve) => { complete = resolve }))
+  serve(consent)
+  await screen.findByText(/Take breaks/)
+  fireEvent.change(screen.getByLabelText('Allowed apps'), { target: { value: 'notepad' } })
+  fireEvent.click(screen.getByText('Start local watcher'))
+  await waitFor(() => expect(consent).toHaveBeenCalledOnce())
+  fireEvent(window, new Event('pebble:tray-halt'))
+  const generation = 'b'.repeat(32)
+  complete(Response.json({ ...settings, generation }))
+  await waitFor(() => expect(screen.queryByText(/Waiting for confirmation/)).toBeNull())
+  expect(invoke).not.toHaveBeenCalledWith('watch_control', expect.objectContaining({ generation }))
+  expect(invoke).not.toHaveBeenCalledWith('watch_sample', expect.anything())
+  expect(screen.getByText('Local capture off')).toBeVisible()
+})
+
+it('requires a fresh start after tray reconciliation even if earlier consent arrives late', async () => {
+  const tray = new AgentDemo(undefined, true)
+  let current = settings
+  let finish!: () => void
+  const delayed = new Promise<void>((resolve) => { finish = resolve })
+  const patch = vi.fn(async () => {
+    await delayed
+    current = { ...settings, generation: crypto.randomUUID().replaceAll('-', '') }
+    return Response.json(current)
+  })
+  vi.stubGlobal('fetch', vi.fn(async (url: string, req: RequestInit) => {
+    if (url.endsWith('/voice')) return Response.json({ state: 'listening', available: true })
+    if (req.method === 'PATCH') return patch()
+    return Response.json(url.endsWith('/activity') ? current : [])
+  }))
+  vi.mocked(invoke).mockImplementation(async (name) => name === 'watch_control' ? true : null)
+  const panel = () => <ActivityPanel watcherPermit={tray.watcherPermit} connection={connection} />
+  const ui = render(panel())
+  fireEvent.change(await screen.findByLabelText('Allowed apps'), { target: { value: 'paint' } })
+  const start = () => screen.getByText('Start local watcher')
+  expect(start()).toBeDisabled()
+  tray.setListenerHealth('unavailable')
+  ui.rerender(panel())
+  expect(start()).toBeDisabled()
+  tray.setListenerHealth('connected')
+  ui.rerender(panel())
+  fireEvent.click(start())
+  await waitFor(() => expect(patch).toHaveBeenCalledOnce())
+  tray.setListenerHealth('connected', true)
+  fireEvent(window, new Event('pebble:tray-halt'))
+  ui.rerender(panel())
+  expect(start()).toBeDisabled()
+  for (const name of ['Privacy Pause', 'Mute Microphone', 'Disable tracking'])
+    expect(screen.getByText(name)).toBeEnabled()
+  tray.setListenerHealth('connected', false)
+  ui.rerender(panel())
+  await act(async () => finish())
+  await waitFor(() => expect(start()).toBeEnabled())
+  expect(invoke).not.toHaveBeenCalledWith('watch_sample', expect.anything())
+  expect(invoke).not.toHaveBeenCalledWith('watch_control', expect.objectContaining({ generation: current.generation }))
+
+  // A click while latched must not even start a new consent request.
+  tray.setListenerHealth('connected', true)
+  ui.rerender(panel())
+  expect(start()).toBeDisabled()
+  fireEvent.click(start())
+  expect(patch).toHaveBeenCalledOnce()
+  tray.setListenerHealth('connected', false)
+  ui.rerender(panel())
+  expect(start()).toBeEnabled()
+  fireEvent.click(start())
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('watch_sample', { generation: current.generation }))
+  expect(patch).toHaveBeenCalledTimes(2)
+})
+
+it.each(['disable', 'revoke labels'])('persists %s when a tray stop interrupts suspension', async (action) => {
+  const current = { ...settings, labels: true }
+  const changes = action === 'disable' ? { enabled: false, labels: false } : { labels: false }
+  const patch = vi.fn(async (request: RequestInit) => {
+    expect(JSON.parse(String(request.body))).toEqual({ ...changes, generation: current.generation })
+    return Response.json({ ...current, ...changes, generation: 'b'.repeat(32) })
+  })
+  vi.stubGlobal('fetch', vi.fn(async (url: string, req: RequestInit) => {
+    if (url.endsWith('/voice')) return Response.json({ state: 'off', available: true })
+    if (req.method === 'PATCH') return patch(req)
+    return Response.json(url.endsWith('/activity') ? current : [])
+  }))
+  let finish!: (value: boolean) => void
+  vi.mocked(invoke).mockReturnValueOnce(new Promise<boolean>((resolve) => { finish = resolve }))
+  render(<ActivityPanel watcherPermit={readyTray} connection={connection} />)
+  await screen.findByText('Disable tracking')
+  const button = action === 'disable' ? screen.getByText('Disable tracking') : screen.getByRole('checkbox')
+  expect(button).toBeEnabled()
+  fireEvent.click(button)
+  expect(invoke).toHaveBeenCalledWith('watch_control', { generation: null, labels: false })
+  fireEvent(window, new Event('pebble:tray-halt'))
+  await act(async () => finish(true))
+  await waitFor(() => expect(patch).toHaveBeenCalledOnce())
+  expect(screen.getByRole('checkbox')).not.toBeChecked()
+  expect(invoke).not.toHaveBeenCalledWith('watch_sample', expect.anything())
+  expect(invoke).not.toHaveBeenCalledWith('watch_control', expect.objectContaining({ generation: 'b'.repeat(32) }))
+})
+
+it('does not carry consent across a failed and recovered tray check', async () => {
+  const tray = new AgentDemo(undefined, true)
+  tray.setListenerHealth('connected')
+  let finish!: (response: Response) => void
+  const patch = vi.fn(() => new Promise<Response>((resolve) => { finish = resolve }))
+  vi.stubGlobal('fetch', vi.fn(async (url: string, req: RequestInit) => {
+    if (req.method === 'PATCH') return patch()
+    if (url.endsWith('/voice')) return Response.json({ state: 'off', available: true })
+    return Response.json(url.endsWith('/activity') ? settings : [])
+  }))
+  render(<ActivityPanel watcherPermit={tray.watcherPermit} connection={connection} />)
+  fireEvent.change(await screen.findByLabelText('Allowed apps'), { target: { value: 'notepad' } })
+  fireEvent.click(screen.getByText('Start local watcher'))
+  await waitFor(() => expect(patch).toHaveBeenCalledOnce())
+  tray.setListenerHealth('unavailable')
+  tray.setListenerHealth('connected')
+  const generation = 'c'.repeat(32)
+  await act(async () => finish(Response.json({ ...settings, generation })))
+  expect(invoke).not.toHaveBeenCalledWith('watch_control', expect.objectContaining({ generation }))
+  expect(screen.getByText('Start local watcher')).toBeEnabled()
+})
+
+it('allows Privacy Pause to preempt a pending opt-in without reviving it on a late reply', async () => {
+  let finish!: (response: Response) => void
+  const change = vi.fn(async () => Response.json({
+    ...settings, paused: true, generation: 'c'.repeat(32),
+  })).mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve }))
+  const api = serve(change)
+  await screen.findByText(/Take breaks/)
+  fireEvent.change(screen.getByLabelText('Allowed apps'), { target: { value: 'paint' } })
+  fireEvent.click(screen.getByText('Start local watcher'))
+  await waitFor(() => expect(change).toHaveBeenCalledOnce())
+  fireEvent(window, new Event('pebble:tray-halt'))
+  fireEvent.click(screen.getByText('Privacy Pause'))
+  expect(await screen.findByText('Privacy Pause confirmed')).toBeVisible()
+  expect(change).toHaveBeenCalledTimes(2)
+  expect(api.mock.calls.some(([url]) => url.endsWith('/voice/mute'))).toBe(true)
+  await act(async () => finish(Response.json({ ...settings, generation: 'b'.repeat(32) })))
+  expect(screen.getByText('Privacy Pause confirmed')).toBeVisible()
+  expect(invoke).not.toHaveBeenCalledWith('watch_sample', expect.anything())
+})
+
+it('keeps Privacy Pause available while a disable is waiting on native suspension', async () => {
+  let finish!: (value: boolean) => void
+  vi.mocked(invoke).mockReturnValueOnce(new Promise<boolean>((resolve) => { finish = resolve }))
+  const change = vi.fn(async (request: RequestInit) => Response.json({
+    ...settings,
+    enabled: false,
+    paused: JSON.parse(String(request.body)).paused === true,
+    generation: crypto.randomUUID().replaceAll('-', ''),
+  }))
+  const api = serve(change)
+  fireEvent.click(await screen.findByText('Disable tracking'))
+  fireEvent(window, new Event('pebble:tray-halt'))
+  await waitFor(() => expect(change).toHaveBeenCalledOnce())
+  expect(screen.getByText('Privacy Pause')).toBeEnabled()
+  fireEvent.click(screen.getByText('Privacy Pause'))
+  expect(await screen.findByText('Privacy Pause confirmed')).toBeVisible()
+  expect(api.mock.calls.some(([url]) => url.endsWith('/voice/mute'))).toBe(true)
+  await act(async () => finish(true))
+  expect(screen.getByText('Privacy Pause confirmed')).toBeVisible()
+  expect(change).toHaveBeenCalledTimes(2)
 })

@@ -1,83 +1,20 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import { useTrayStop } from './trayStop'
 import { CircleStop, ShieldCheck } from 'lucide-react'
 import type { ApprovalDecision, ApprovalRequest, Job } from './contracts'
 import { AgentDemo, canDecide, type Run } from './agent'
 
-type TrayStop = {
-  origin: 'native_tray'
-  requested_at_utc: string
-  stop_generation: number
-  acknowledged: false
-}
-
-function trayNotice(value: unknown): value is TrayStop {
-  if (!value || typeof value !== 'object' || Object.keys(value).length !== 4) return false
-  const v = value as TrayStop
-  return (
-    v.origin === 'native_tray' &&
-    v.acknowledged === false &&
-    Number.isSafeInteger(v.stop_generation) &&
-    v.stop_generation > 0 &&
-    typeof v.requested_at_utc === 'string' &&
-    Number.isFinite(Date.parse(v.requested_at_utc)) &&
-    new Date(v.requested_at_utc).toISOString() === v.requested_at_utc
-  )
-}
-
-// Lives above navigation so a hidden launcher or an unmounted preview cannot miss a stop.
+// Keep the listener mounted across navigation, including the compact launcher.
 export function useAgent(onTray: () => void) {
   const [agent] = useState(() => new AgentDemo(undefined, isTauri()))
-  const health = useSyncExternalStore(agent.subscribe, agent.listenerHealth)
   const run = useSyncExternalStore(agent.subscribe, agent.snapshot)
-  const [trayNoticeText, setNotice] = useState('')
-  const latest = useRef(0)
-  const callback = useRef(onTray)
-  callback.current = onTray
+  const tray = useTrayStop(agent, onTray)
   useEffect(() => {
     window.addEventListener('online', agent.retry)
-    let disposed = false
-    let remove: (() => void) | undefined
-    async function attach() {
-      if (agent.listenerHealth() === undefined) return
-      agent.setListenerHealth('initializing')
-      try {
-        const unsubscribe = await listen<unknown>('pebble://emergency-stop', ({ payload }) => {
-          if (disposed || !trayNotice(payload) || payload.stop_generation <= latest.current) return
-          latest.current = payload.stop_generation
-          agent.stop('native_tray', payload.requested_at_utc)
-          window.dispatchEvent(new Event('pebble:tray-halt'))
-          window.dispatchEvent(new Event('pebble:watch-reset'))
-          setNotice(
-            'Stopped from system tray · Native tracking and teaching halted. Other jobs and voice have separate controls.',
-          )
-          callback.current()
-        })
-        if (disposed) unsubscribe()
-        else {
-          remove = unsubscribe
-          agent.setListenerHealth('connected')
-        }
-      } catch {
-        if (!disposed) agent.setListenerHealth('unavailable')
-      }
-    }
-    void attach()
-    return () => {
-      disposed = true
-      window.removeEventListener('online', agent.retry)
-      agent.setListenerHealth('initializing')
-      remove?.()
-    }
+    return () => window.removeEventListener('online', agent.retry)
   }, [agent])
-  const notice =
-    health === 'initializing'
-      ? 'Connecting to system tray · Approvals blocked.'
-      : health === 'unavailable'
-        ? 'Tray notifications unavailable · Approvals blocked. Local previews suspended.'
-        : trayNoticeText
-  return { agent, run, notice }
+  return { agent, run, ...tray }
 }
 
 type PreviewProps = {
@@ -151,6 +88,7 @@ export function AgentBar({
   agent,
   run,
   notice,
+  action,
   launcher,
   review,
 }: ReturnType<typeof useAgent> & {
@@ -161,7 +99,12 @@ export function AgentBar({
   if (!active && !notice) return null
   return (
     <div className="agent-bar">
-      {notice && <small role="status">{notice}</small>}
+      {notice && (
+        <div className="row">
+          <small role="status">{notice}</small>
+          {action && <button onClick={action.run}>{action.label}</button>}
+        </div>
+      )}
       {active && (
         <div className="row">
           {review ? <button onClick={review}>Review agent</button> : <strong>Local preview</strong>}
