@@ -11,6 +11,123 @@ const explain = {
   gmail:
     'Read messages and metadata across the mailbox. Meeting searches use relevant participants and the last 30 days. No sending, changing or deleting mail.',
 }
+const services: Service[] = ['calendar', 'gmail']
+
+function Scope({ service }: { service: Service }) {
+  return (
+    <>
+      <p>{explain[service]}</p>
+      <code>{scopes[service]}</code>
+    </>
+  )
+}
+
+// Local choices never become grants or cross the workspace API boundary.
+export function ConsentPreview({ recover }: { recover?: (choice: 'reconnect' | 'calendar') => void }) {
+  const [enabled, setEnabled] = useState({ calendar: false, gmail: false })
+  const [service, select] = useState<Service>('gmail')
+  const [step, show] = useState<'sign-in' | 'consent'>()
+  const [notice, say] = useState('')
+  const heading = useRef<HTMLHeadingElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const name = names[service]
+
+  useEffect(() => {
+    if (step) heading.current?.focus()
+    else if (notice) trigger.current?.focus()
+  }, [step, notice])
+
+  function begin(target: Service) {
+    select(target)
+    show('sign-in')
+    say('Local sign-in preview for ' + names[target] + '.')
+  }
+
+  function cancel() {
+    show(undefined)
+    say('Preview cancelled. Your sample is unchanged.')
+  }
+
+  function allow() {
+    if (recover) return recover('reconnect')
+    setEnabled({ ...enabled, [service]: true })
+    show(undefined)
+    say(name + ' preview on. No account access granted.')
+  }
+
+  return (
+    <section
+      className="workspace consent-preview"
+      aria-label={recover ? 'Gmail recovery' : 'Connected accounts'}
+      onKeyDown={(event) => {
+        if (step && event.key === 'Escape') {
+          event.stopPropagation()
+          cancel()
+        }
+      }}
+    >
+      {!recover && <h2>Connected accounts</h2>}
+      <small>
+        Local preview only. No Google account is connected or accessed.
+        {!recover && ' Choices reset when you leave this panel.'}
+      </small>
+      {step ? (
+        <div className="surface">
+          <h3 ref={heading} tabIndex={-1}>
+            {step === 'sign-in' ? 'Google sign-in preview' : name + ' (read-only)'}
+          </h3>
+          {step === 'sign-in' ? (
+            <p>Live sign-in opens in your system browser. This preview stays here and requests no credentials.</p>
+          ) : (
+            <>
+              <Scope service={service} />
+              {recover && <p>Continue with fictional Northwind messages and a private sample draft.</p>}
+            </>
+          )}
+          <div className="buttons">
+            {step === 'sign-in' ? (
+              <button className="primary" onClick={() => {
+                show('consent')
+                say('Review read-only ' + name + ' access.')
+              }}>
+                Review {name} access
+              </button>
+            ) : (
+              <button className="primary" onClick={allow}>Allow {name} in preview</button>
+            )}
+            <button onClick={cancel}>Cancel</button>
+          </div>
+        </div>
+      ) : recover ? (
+        <div className="buttons">
+          <button ref={trigger} onClick={() => begin('gmail')}>Reconnect Gmail</button>
+          <button onClick={() => recover('calendar')}>Finish calendar only</button>
+        </div>
+      ) : (
+        services.map((target) => (
+          <article key={target} aria-label={names[target]} className="surface">
+            <h3>{names[target]} (read-only)</h3>
+            <small>{enabled[target] ? 'Preview on' : 'Preview off'}</small>
+            <Scope service={target} />
+            <button
+              ref={service === target ? trigger : undefined}
+              onClick={() => {
+                if (!enabled[target]) return begin(target)
+                select(target)
+                setEnabled({ ...enabled, [target]: false })
+                say(names[target] + ' preview off.')
+              }}
+            >
+              {enabled[target] ? 'Turn off ' + names[target] + ' preview' : 'Preview ' + names[target]}
+            </button>
+          </article>
+        ))
+      )}
+      <small role="status" aria-live="polite" aria-atomic="true">{notice}</small>
+    </section>
+  )
+}
+
 interface Recovery {
   account: string
   job: string
@@ -28,7 +145,7 @@ export function Consent({ api, recovery }: { api: Workspace | undefined; recover
   const current = useRef<AbortController | null>(null)
   const bound = recovery?.account || grants[0]?.account
   const address = bound || account.trim()
-  const services: Service[] = recovery ? ['gmail'] : ['calendar', 'gmail']
+  const visibleServices: Service[] = recovery ? ['gmail'] : services
 
   async function run(action: (signal: AbortSignal) => Promise<void>) {
     current.current?.abort()
@@ -111,6 +228,7 @@ export function Consent({ api, recovery }: { api: Workspace | undefined; recover
     const timer = setTimeout(check, 2500)
     return () => clearTimeout(timer)
   }, [pending, busy, api, poll, pollPaused])
+  if (!api) return <ConsentPreview />
   return (
     <section className="workspace" aria-label="Connected accounts">
       {!recovery && (
@@ -120,25 +238,18 @@ export function Consent({ api, recovery }: { api: Workspace | undefined; recover
             Google permissions are separate from your app session. Disconnect removes local access.
             Manage upstream revocation in your Google account.
           </p>
-          {api ? (
-            <label>
-              Google account
-              <input
-                type="email"
-                value={bound || account}
-                disabled={!!bound || !!pending || busy}
-                onChange={(e) => email(e.target.value)}
-              />
-            </label>
-          ) : (
-            <p>
-              Choose Synthetic API and save a session above to manage connections. Local samples never
-              access Google.
-            </p>
-          )}
+          <label>
+            Google account
+            <input
+              type="email"
+              value={bound || account}
+              disabled={!!bound || !!pending || busy}
+              onChange={(e) => email(e.target.value)}
+            />
+          </label>
         </>
       )}
-      {services.map((service) => {
+      {visibleServices.map((service) => {
         const grant = grants.find((g) => g.service === service)
         const connected = grant?.status === 'connected'
         const name = names[service]
@@ -154,13 +265,10 @@ export function Consent({ api, recovery }: { api: Workspace | undefined; recover
                     ? 'Connected'
                     : grant || loaded
                       ? 'Disconnected'
-                      : api
-                        ? 'Access unconfirmed'
-                        : 'Local sample'}
+                      : 'Access unconfirmed'}
             </strong>
             {address && <span>{grant?.account ?? address}</span>}
-            <p>{explain[service]}</p>
-            <code>{scopes[service]}</code>
+            <Scope service={service} />
             {pending?.service === service ? (
               <>
                 <p>Finish in your browser with {pending.account}, then check the connection.</p>
@@ -191,7 +299,7 @@ export function Consent({ api, recovery }: { api: Workspace | undefined; recover
                 aria-label={'Disconnect ' + name}
                 onClick={() =>
                   run(async (signal) => {
-                    await api!.disconnect(grant, signal)
+                    await api.disconnect(grant, signal)
                     if (signal.aborted) return
                     set(grants.filter((g) => g !== grant))
                     say(name + ' disconnected.')
@@ -202,10 +310,9 @@ export function Consent({ api, recovery }: { api: Workspace | undefined; recover
               </button>
             ) : (
               <button
-                disabled={!api || busy || !!pending}
+                disabled={busy || !!pending}
                 aria-label={recovery ? 'Reconnect' : 'Connect ' + name}
                 onClick={() => {
-                  if (!api) return
                   if (!import.meta.env.VITE_GOOGLE_CLIENT_ID)
                     return say(
                       'Google sign-in is unavailable in this build. No account access was requested.',

@@ -1004,6 +1004,11 @@ time {
 .surface strong,.surface a {color:var(--mint)}
 .surface code {color:var(--muted);font-size:13px;white-space:normal}
 .surface button {justify-self:start}
+.consent-preview .buttons,
+.consent-preview .surface h3,
+.consent-preview .surface p {margin:0}
+.consent-preview .surface p {padding:0}
+.consent-preview .surface {margin-inline:0}
 .history-actions {margin:8px 0 20px}
 .history-actions .buttons {margin:6px 0}
 
