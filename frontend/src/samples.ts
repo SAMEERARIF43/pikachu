@@ -31,7 +31,7 @@ export const steps: Record<string, string> = {
   'calendar.choose_meeting': 'Choose a meeting',
   'gmail.permission_revoked': 'Gmail access revoked',
   'job.redirected': 'Meeting changed',
-  'job.reconnect': 'Sample Gmail reconnected',
+  'job.reconnect': 'Using fictional sample messages',
   'job.calendar': 'Scope changed to calendar only',
   'job.choose': 'Meeting selected',
   'job.pausing': 'Pausing',
@@ -52,8 +52,11 @@ export const steps: Record<string, string> = {
 export function calendarOnly(sample: Scenario, meeting: Meeting): MeetingBrief {
   const base = structuredClone(samples['revoked-gmail'].expected.brief!)
   base.meeting = meeting
+  const original = sample.expected.brief?.evidence.find(
+    (entry) => entry.kind === 'calendar' && entry.source_id === meeting.event_id,
+  )
   base.evidence = [
-    {
+    original ?? {
       source_id: meeting.event_id,
       account: sample.account,
       timestamp_utc: sample.now_utc,

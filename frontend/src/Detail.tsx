@@ -19,7 +19,7 @@ import {
 } from 'lucide-react'
 import type { MeetingBrief, PrivateDraft } from '@pikachu/contracts'
 import { steps, type Meeting } from './samples'
-import { Consent } from './Consent'
+import { Consent, ConsentPreview } from './Consent'
 import { ApiRunner } from './apiRunner'
 import { type SampleRunner, type Task } from './runner'
 
@@ -237,8 +237,14 @@ function Result({ task, runner }: { task: Task; runner: SampleRunner }) {
             <CircleHelp />
             Missing context
           </h3>
-          {!task.remote && task.events.some((e) => e.display_key === 'job.calendar') && (
-            <p>Only the narrower calendar request was completed. Email remains unverified.</p>
+          {!task.remote && task.sample === 'revoked-gmail' && (
+            <p role="status" aria-live="polite">
+              {task.job.state === 'partial'
+                ? 'Calendar result preserved. Email context is unavailable.'
+                : task.events.some((e) => e.display_key === 'job.calendar')
+                  ? 'Finished with Calendar only. Email context is unavailable.'
+                  : 'Preview restored with fictional Northwind messages. No Google account was accessed.'}
+            </p>
           )}
           <p>
             {b.missing_context.join(' ') ||
@@ -276,14 +282,8 @@ function Result({ task, runner }: { task: Task; runner: SampleRunner }) {
                 </button>
               </>
             ))}
-          {!task.remote && task.job.state === 'partial' && (
-            <div className="buttons">
-              <button onClick={() => runner.recover(task, 'reconnect')}>Reconnect</button>
-              <button onClick={() => runner.recover(task, 'calendar')}>
-                Finish with calendar only
-              </button>
-              <small>Reconnection is simulated locally.</small>
-            </div>
+          {!task.remote && task.sample === 'revoked-gmail' && task.job.state === 'partial' && (
+            <ConsentPreview recover={(choice) => runner.recover(task, choice)} />
           )}
           <Evidence brief={b} live={!!task.remote?.live} />
         </section>
@@ -297,6 +297,14 @@ function Result({ task, runner }: { task: Task; runner: SampleRunner }) {
 export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
   const { job, meeting, events, inputs } = task
   const state = job.state
+  const meetingHeading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    // Recovery replaces the focused controls when the job revision changes.
+    if (!task.remote && task.sample === 'revoked-gmail' && job.version > 1 &&
+        document.activeElement === document.body) {
+      meetingHeading.current?.focus()
+    }
+  }, [task, job.version])
   const position = runner.position(task)
   const blocked = runner instanceof ApiRunner && runner.recoveryBlocked && !!task.remote
   const fence = task.remote?.stopFence
@@ -392,7 +400,7 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
             <CalendarDays />
             Meeting
           </h3>
-          <h2>{meeting.title}</h2>
+          <h2 ref={meetingHeading} tabIndex={-1}>{meeting.title}</h2>
           <p>
             {schedule(meeting)} · {meeting.organizer}
           </p>

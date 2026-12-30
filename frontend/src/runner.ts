@@ -317,7 +317,8 @@ export class SampleRunner {
   private restart(task: Task, action: string, only: Meeting | null) {
     task.job = redirect(task.job, task.job.version)
     task.sources.clear()
-    task.meeting = null
+    // Recovery keeps the same meeting visible while the new revision verifies its sources.
+    if (action === 'choose') task.meeting = null
     task.brief = null
     task.marks = { t_submit: performance.now() }
     if (!only) task.inputs = samples.standard
