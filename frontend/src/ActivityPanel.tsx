@@ -164,14 +164,15 @@ export function ActivityPanel({
       const state = await api.controls()
       if (id !== read.current) return
       setSettings(state)
-      if (
+      if (state.blocked) {
+        // The policy is authoritative even if native shutdown stalls or rejects.
+        void suspend().catch(() => {})
+      } else if (
         samples.current &&
-        (state.blocked ||
-          state.paused ||
-          !state.enabled ||
-          settings?.generation !== state.generation)
-      )
+        (state.paused || !state.enabled || settings?.generation !== state.generation)
+      ) {
         await suspend()
+      }
       if (id !== read.current) return
       void loadHistory(api, id)
     } catch {
@@ -216,7 +217,7 @@ export function ActivityPanel({
       kind: change === 'delete' ? 'delete' : pause ? 'pause' : reducing ? 'reduce' : 'enable',
     }
     const permit = watcherPermit()
-    if (op.kind === 'enable' && permit === null) return
+    if (op.kind === 'enable' && (permit === null || settings?.blocked)) return
     const epoch = trayEpoch.current
     const canStart = () =>
       mounted.current &&
@@ -236,7 +237,11 @@ export function ActivityPanel({
         const [native, mute, server] = await Promise.allSettled([
           reset,
           voice.send('mute'),
-          api.controls(change, settings?.generation),
+          api.controls(change, settings?.generation).then((state) => {
+            // Show denial immediately, but keep pause pending until all three confirm.
+            if (state.blocked && mounted.current && locked.current === op) setSettings(state)
+            return state
+          }),
         ])
         if (
           native.status === 'rejected' ||
@@ -266,8 +271,10 @@ export function ActivityPanel({
         // Revocation must reach the API even if native suspension stalls or fails.
         let next: Controls
         if (reducing) {
-          const [confirmed] = await Promise.all([api.controls(change, settings?.generation), reset])
-          next = confirmed
+          const suspended = reset.then(() => true, () => false)
+          next = await api.controls(change, settings?.generation)
+          // A denial rules out restart, so native completion cannot change the outcome.
+          if (!next.blocked && !(await suspended)) throw Error('Suspension unconfirmed')
         } else {
           await reset
           if (!canStart()) return
@@ -307,26 +314,26 @@ export function ActivityPanel({
     }
   }
 
-  const captureStatus =
-    busy ||
-    error ||
-    (running
-      ? duplicate
-        ? 'Watcher on · interval already recorded'
-        : 'Watcher on · uncertain contexts skipped'
-      : settings?.paused
-        ? voice.confirmedQuiet
-          ? 'Privacy Pause confirmed'
-          : 'Activity paused. Microphone stop unconfirmed.'
-        : settings?.blocked
-          ? 'Capture disabled by local policy'
+  const captureStatus = settings?.blocked
+    ? ['Capture disabled by local policy', busy || error].filter(Boolean).join(' · ')
+    : busy ||
+      error ||
+      (running
+        ? duplicate
+          ? 'Watcher on · interval already recorded'
+          : 'Watcher on · uncertain contexts skipped'
+        : settings?.paused
+          ? voice.confirmedQuiet
+            ? 'Privacy Pause confirmed'
+            : 'Activity paused. Microphone stop unconfirmed.'
           : 'Local capture off')
   const pauseButton = retry ? (
     <button disabled={pauseBusy} onClick={() => update({ paused: true })}>
       Retry pause
     </button>
   ) : (
-    (!settings?.paused || (compact && !visible)) && (
+    // Resume leaves the last confirmed pause in settings until its PATCH returns.
+    (!settings?.paused || pending?.kind === 'enable' || (compact && !visible)) && (
       <button disabled={!api || pauseBusy} onClick={() => update({ paused: true })}>
         <ShieldCheck />
         Privacy Pause
@@ -357,7 +364,7 @@ export function ActivityPanel({
           {!api
             ? 'Tracking and voice are unavailable in local samples.'
             : [
-                settings?.paused && !busy && !error
+                settings?.paused && !settings.blocked && !busy && !error
                   ? 'Last confirmed · Activity paused'
                   : captureStatus,
                 micStatus,
@@ -473,7 +480,7 @@ export function ActivityPanel({
                         checked={settings.labels}
                         disabled={
                           !settings.labels &&
-                          (trayBlocked || !!busy || !settings.enabled || (!running && !settings.paused))
+                          (settings.blocked || trayBlocked || !!busy || !settings.enabled || (!running && !settings.paused))
                         }
                         onChange={() => update({ labels: !settings.labels })}
                       />{' '}
