@@ -18,7 +18,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
-from .activity import activity_routes
+from .activity import activity_routes, require_loopback
+from .agent import agent_routes, replay_steps
+from .approvals import ApprovalKeys
 from .audit import audit, request_deadline, request_id
 from .contracts import InvalidOutput, validate
 from .db import Database, Event, Job, uid
@@ -118,6 +120,7 @@ def create_app(
     google: GoogleReader | None = None,
     voice_factory=None,
     uia_snapshot: Snapshot | None = None,
+    approval_keys: ApprovalKeys | None = None,
 ):
     @asynccontextmanager
     async def lifespan(app):
@@ -208,6 +211,8 @@ def create_app(
                     )
             event_name = {
                 "create": "job.submit",
+                "preview": "agent.preview",
+                "approval_decision": "agent.decision",
                 "command": "job.command",
                 "delete_job": "job.delete",
                 "begin": "consent.start",
@@ -285,6 +290,8 @@ def create_app(
             query = (
                 select(Job)
                 .filter_by(user_id=owner.user_id, workspace_id=owner.workspace_id)
+                # The meeting client expects a brief for every completed job.
+                .where(~Job.fingerprint.startswith("agent-preview:"))
                 .order_by(Job.created.desc(), Job.id.desc())
                 .offset(offset)
                 .limit(limit + 1)
@@ -305,24 +312,39 @@ def create_app(
         with db.write() as session:
             return apply(session, owned(session, request.state.owner, job_id), body, active_limit)
 
-    @app.get("/v1/jobs/{job_id}/events")
-    def events(request: Request, job_id: str, last_event_id: Annotated[str, Header()] = "0"):
+    def event_response(request: Request, job_id: str, last_event_id: str, *, steps=False):
         if not re.fullmatch(r"[0-9]{1,16}", last_event_id):
             raise Problem(422, "Invalid event cursor.", "Use a non-negative sequence number.")
         cursor = int(last_event_id)
         owner = request.state.owner
-        initial = batch(db, owner, job_id, cursor)
+        if steps:
+            require_loopback(request)
+            # The simulation always ends at input or a terminal state. Reconnect
+            # after a command, just like the legacy job feed.
+            with db.read() as session:
+                initial = replay_steps(session, owned(session, owner, job_id), cursor), True
+        else:
+            initial = batch(db, owner, job_id, cursor)
         return StreamingResponse(
             stream(db, owner, job_id, cursor, initial),
             media_type="text/event-stream",
             headers={"X-Accel-Buffering": "no"},
         )
 
+    @app.get("/v1/jobs/{job_id}/events")
+    def events(request: Request, job_id: str, last_event_id: Annotated[str, Header()] = "0"):
+        return event_response(request, job_id, last_event_id)
+
+    @app.get("/v1/jobs/{job_id}/steps")
+    def steps(request: Request, job_id: str, last_event_id: Annotated[str, Header()] = "0"):
+        return event_response(request, job_id, last_event_id, steps=True)
+
     @app.get("/v1/artifacts/{artifact_id}")
     def artifact(request: Request, artifact_id: str):
         with db.read() as session:
             return get_artifact(session, request.state.owner, artifact_id)
 
+    agent_routes(app, db, active_limit, approval_keys or ApprovalKeys.from_env())
     activity_routes(app, db)
     playbook_routes(app, db, uia_snapshot)
     voice_routes(app, db, active_limit, voice_factory)

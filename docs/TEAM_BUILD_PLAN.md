@@ -34,10 +34,12 @@ Baseline [PR #28](https://github.com/SAMEERARIF43/pikachu/pull/28) (`01d729f`) e
 
 ### Pending Developer B and joint sign-off
 
-- **Developer B · Phase 5 M1** — Issue an Ed25519-signed `ApprovalRecord` for each proposal and verify its exact inputs, target, expiry and revision before consuming a decision.
-- **Developer B · Phase 5 M4** — Persist single-use approval decisions and Stop fences in SQLite WAL. Authenticate the Phase 5 step stream and verify ordered replay across restarts. The existing job ledger and SSE stream cover earlier workflows.
-- **Developer B · Windows** — Resolve the reported `WinError 193` in [`test_start.py`](../backend/api/tests/test_start.py) and verify the startup test on Windows. The Python CI job runs on Ubuntu.
-- **Both · Workspace permissions** — Record joint written sign-off for [`workspace.json`](../backend/native/capabilities/workspace.json). [Developer B’s #37 review](https://github.com/SAMEERARIF43/pikachu/pull/37#pullrequestreview-6533614904) approves only the four teaching and read-only resolution permissions. Confirm both owners’ sign-off for #37 and [#49](https://github.com/SAMEERARIF43/pikachu/pull/49) (`allow-stop-status`, `allow-acknowledge-stop`). These grants apply only to the `main` window.
+- [x] **Developer B · M1 simulation** — Verify the pinned Ed25519 signature, exact server proposal, account, owner, revision and ten-minute lifetime before a decision. [Backend checks](../history/2026-12-31_track-b-phase5-preview.md)
+- [x] **Developer B · M4 simulation** — Exercise atomic consumption, durable Stop, lost acknowledgement, rollback and second-client step replay on a file-backed SQLite WAL ledger. No tool dispatch.
+- [x] **Developer B · Windows startup** — [#54](https://github.com/SAMEERARIF43/pikachu/pull/54) invokes Bash explicitly. [Windows CI](https://github.com/SAMEERARIF43/pikachu/actions/runs/52815834420/job/163488886941) passed the isolated startup test. This does not verify desktop hardware.
+- [x] **Developer B · Permissions** — [#37 review](https://github.com/SAMEERARIF43/pikachu/pull/37#pullrequestreview-6533614904) and [#49 written sign-off](https://github.com/SAMEERARIF43/pikachu/pull/49#issuecomment-8231016287) cover six main-window grants.
+- [ ] **Developer A** — Record independent written sign-off and complete the [seven Windows checks](../history/2026-12-30_track-a-windows-verification-a996b65.md#physical-windows-run) on a pinned build containing #51.
+- [ ] **Both** — Review this branch and CI, connect the authenticated desktop transport and test operator fencing before any separate decision on live work.
 - **Both · Milestone 3.5** — Confirm the [cursor sequence](../history/2026-12-29_track-b-privacy-ledger-hardening.md) end to end. The queued receipt reports 1, a fresh client replays from 0, and replay after 1 starts at 2. Verify offline voice admission, false-wake rejection, zero audio persistence and cancellation on mute or Privacy Pause. Record the watcher-to-recap run before enabling live teaching.
 =======
 | 0 · Workspace | React workspace and sample | Offline sample and evidence flow tested | Native accessibility pending |
