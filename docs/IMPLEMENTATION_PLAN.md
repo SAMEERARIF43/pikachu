@@ -1,3 +1,6 @@
+Failed to create stream fd: Operation not permitted
+Failed to create stream fd: Operation not permitted
+Failed to create stream fd: Operation not permitted
 # Desktop pet implementation plan
 
 **Document precedence** (highest first) — [PRD](PRD.md) for product requirements and non-negotiable safety → [v2 roadmap](IMPLEMENTATION_PLAN.md) for phases and dependencies → [companion design](REVISED_IMPLEMENTATION_PLAN.md) for UX and integration architecture → [team plan](TEAM_BUILD_PLAN.md) for ownership, milestone order and live status. Earlier documents govern conflicts.
@@ -118,6 +121,8 @@ Keep the v1 offline sample and private-draft workflow usable throughout. Windows
 - **Acceptance** — Record, edit, restart and reopen a playbook, then resolve the same control after its window moves. Dry run shows resolved targets and inputs without performing actions. Missing or ambiguous targets pause for review. Recording observes Privacy Pause, the blocklist and protected entry fields. Any later execution observes the approval rules below.
 
 ### Phase 5 — General Local Task Agent (“Do Any Work Asked”)
+
+**Developer B checkpoint · 2026-12-31.** [M1 and M4 backend evidence](../history/2026-12-31_track-b-phase5-preview.md) covers a signed, authenticated Northwind simulation and durable Stop recovery. The [API guide](../backend/api/src/README.md#phase-5-northwind-simulation) describes its separate step feed and recovery controls. Live execution stays disabled. Desktop integration, trusted human interaction, release reviews and physical verification remain open.
 
 - **Scope and dependency** — `packages/contracts/`, `backend/api/`, `backend/native/` and `frontend/`. Depends on the verified queue, Playbooks, UIA and native stop controls. Review shared tool and approval schemas before implementation.
 - **Deliverables** — Route supported work first to structured, CLI, file or MCP tools with explicit permissions, then to Windows UIA, then to an opt-in local vision fallback for eligible visible surfaces. Stream ordered live steps through floating Pebble and keep **Stop/Kill** visible throughout execution. When the pet is hidden, expose the same stop control in the workspace and tray. Route unsupported or ambiguous work to a user decision.

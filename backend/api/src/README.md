@@ -1,3 +1,6 @@
+Failed to create stream fd: Operation not permitted
+Failed to create stream fd: Operation not permitted
+Failed to create stream fd: Operation not permitted
 # Sprint 3 · synthetic meeting service
 
 Run from `backend/api` in a full checkout with Python 3.12+ and uv. The API and worker read the shared schema and fixtures directly. Run only on loopback with fictional inputs. No desktop wiring, provider calls, email delivery or cloud services are involved.
@@ -546,3 +549,23 @@ The resolver matches exact app identity, control type, automation ID and name
 path, including duplicate candidates before checking protection. No adapter,
 an adapter error or more than 4,096 candidates yields an unresolved preview.
 Snapshots and privacy signals are never saved with the playbook.
+
+## Phase 5 Northwind simulation
+
+This backend preview exercises the [shared approval and Stop contract](../../../packages/contracts/README.md) with a fixed fictional message. It has no executor or live-enable setting. The existing desktop sample remains independent. No session, agent, event, key or decision can send a message.
+
+The existing API session identifies both user and workspace. Use loopback only. Provision the server's Ed25519 seed and independently pinned public key through the backend secret manager as `PEBBLE_APPROVAL_PRIVATE_KEY` and `PEBBLE_APPROVAL_PUBLIC_KEY` (32 raw bytes each, hex encoded). Never pass them on the command line or in client configuration. Use a dedicated simulation key. The server never stores the seed in SQLite or generates a replacement on startup. Missing or mismatched configuration disables issuance and pending decisions. Rotation invalidates outstanding proposals. Stop, discovery, replay and deletion remain available.
+
+| Authenticated route | Behavior |
+|---|---|
+| POST /v1/agent/previews | Supply only a scoped `request_key`. Returns 201 with a Job at revision 1 and cursor 2. Identical retries return the current Job. The simulation uses the existing job caps. |
+| GET /v1/agent/previews | Discover owned previews as Job receipts, newest first. Use `limit` (1–100, default 25) and `offset`. Meeting history excludes these entries. Stop abandoned jobs to free active capacity. |
+| GET /v1/jobs/{id}/approval | Retrieve the verified pending ApprovalRecord. The signed inputs include the server proposal identifier, privacy generation, sender, recipients, content, attachments and fixture version. |
+| POST /v1/approvals/{id}/decision | Send only the named ApprovalDecision as JSON (8 KiB maximum). Returns 200 with the completed simulation Job. Approval ends with a blocked step. Rejection ends with a stopped step. Neither grants execution. Malformed input returns 422. Reuse, expiry or changed intent returns 409. Missing session returns 401 and another owner returns 403. |
+| GET /v1/jobs/{id}/steps | Read AgentStepEvent SSE after `Last-Event-ID` (default 0). The bounded feed ends at input or terminal state. Reconnect after a command. Persist the step map and cursor together or replay from zero. Reject gaps, discard stale revisions and reconcile revision changes against the Job. The legacy /events feed remains JobEvent only. Use one projection per cursor. |
+| POST /v1/jobs/{id}/commands | Stop using the existing three-field command with the expected version and `agent-stop:<positive safe integer>` key. The first Stop is terminal. Retry the identical request after a lost response to obtain the persisted Job receipt. Never infer acknowledgement from a step or snapshot. |
+| DELETE /v1/jobs/{id} | Delete a finished preview and associated approvals and steps through existing owned history deletion. |
+
+The existing database bootstrap adds `agent_approvals` and `agent_steps` without rebuilding existing tables. SQLite connections verify WAL and request FULL synchronization. Each write acquires the existing immediate transaction. A Stop increments the job version and records the revocation, two control events and deduplicated response before acknowledgement. A decision that wins the lock first can only record an inert result. A later Stop still fences the job. A failed commit has no successful receipt. If a reply is lost, inspect authenticated status and steps before taking any further action. Never retry an external write on that basis.
+
+`PEBBLE_KILL_SWITCH` independently blocks issuance and decisions. A changed privacy generation invalidates pending intent. A valid owner session authenticates a simulation decision. It does not attest a physical click. A live release would require reviewed desktop consent, durable offline command correlation, an independent operator fence, grant rechecks, cancellation of in-flight work and provider-specific reconciliation of uncertain outcomes. No exactly-once external delivery is claimed.
