@@ -195,6 +195,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
     'Appearance',
   )
   const [message, announce] = useState('')
+  const historyStatus = useRef<HTMLParagraphElement>(null)
   const [tab, select] = useState<Tab>('Active')
   const [selected, pick] = useState<Task>()
   const [back, remember] = useState<Page>('welcome')
@@ -767,7 +768,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                 ))}
               </div>
               <h2>{tab}</h2>
-              <p role="status">{message}</p>
+              <p ref={historyStatus} role="status" aria-live="polite" tabIndex={-1}>{message}</p>
               {all
                 .filter((t) => group(t) === tab)
                 .map((task) => (
@@ -804,7 +805,12 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                         task={task}
                         runner={runner}
                         removed={() => {
-                          announce('Job deleted.')
+                          announce(!remote
+                            ? 'Local preview job removed.'
+                            : remote.recoveryBlocked
+                              ? 'Workspace deletion confirmed. Local cached progress could not be cleared.'
+                              : 'Job deleted.')
+                          historyStatus.current?.focus()
                         }}
                       />
                     )}

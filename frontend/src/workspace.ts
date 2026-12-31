@@ -160,7 +160,8 @@ export class Workspace extends Client {
     return true
   }
   async deleteJob(job: string) {
-    await this.request('jobs/' + id(job), undefined, undefined, undefined, 'DELETE')
+    const response = await this.request('jobs/' + id(job), undefined, undefined, undefined, 'DELETE')
+    if (response.status !== 204) throw Error('Deletion not confirmed')
   }
 }
 

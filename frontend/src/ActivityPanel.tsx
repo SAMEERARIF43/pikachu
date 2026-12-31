@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, type Connection } from './api'
 import type { Signal } from './Pet'
 import { Mic, MicOff, ShieldCheck, Clock3, BarChart3 } from 'lucide-react'
+import { ActivityHistoryActions } from './History'
 import { useVoice } from './voice'
 import { ActivityClient, control, type Controls, type Changes } from './activity'
 
@@ -39,7 +40,8 @@ export function ActivityPanel({
   const [project, setProject] = useState('')
   const [running, setRunning] = useState(false)
   const [retry, setRetry] = useState(false)
-  const [confirm, setConfirm] = useState(false)
+  const [activityNotice, setActivityNotice] = useState('')
+  const activityStatus = useRef<HTMLParagraphElement>(null)
   const samples = useRef<AbortController | null>(null)
   const locked = useRef<Update | null>(null)
   const mounted = useRef(false)
@@ -158,6 +160,7 @@ export function ActivityPanel({
   async function refresh() {
     if (!api || locked.current || retry) return
     const id = ++read.current
+    setActivityNotice('')
     setError('')
     setHistory(undefined)
     try {
@@ -193,7 +196,7 @@ export function ActivityPanel({
     }
   }, [api])
   useEffect(() => {
-    setConfirm(false)
+    setActivityNotice('')
     if (visible) void refresh()
   }, [api, visible])
 
@@ -227,7 +230,7 @@ export function ActivityPanel({
       permit === watcherPermit()
     locked.current = op
     read.current++
-    setConfirm(false)
+    setActivityNotice('')
     setError('')
     setPending(op)
     try {
@@ -262,6 +265,7 @@ export function ActivityPanel({
           return
         }
         await api.erase()
+        setActivityNotice('Activity history deleted from this Pebble workspace.')
         setApps('')
         setProject('')
         setHistory({ intervals: [], recaps: [], summaries: [] })
@@ -505,20 +509,21 @@ export function ActivityPanel({
                         </select>
                       </label>
                     )}
-                    <button disabled={!!busy} onClick={() => setConfirm(true)}>Delete activity history</button>
-                    {confirm && (
-                      <>
-                        <p>Delete all intervals and recaps permanently?</p>
-                        <button onClick={() => update('delete')}>Confirm deletion</button>
-                        <button onClick={() => setConfirm(false)}>Cancel</button>
-                      </>
-                    )}
+                    <ActivityHistoryActions
+                      history={history}
+                      disabled={!!busy}
+                      onDelete={async () => {
+                        activityStatus.current?.focus()
+                        await update('delete')
+                      }}
+                    />
                   </>
                 )}
                 <button disabled={!!busy} onClick={refresh}>Refresh activity</button>
               </>
             )}
           </fieldset>
+          <p ref={activityStatus} role="status" aria-live="polite" tabIndex={-1}>{activityNotice}</p>
           {visible &&
             (!history ? (
               !error && <p>Loading activity…</p>

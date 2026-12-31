@@ -1030,8 +1030,22 @@ time {
 @container (min-width: 600px) {
   .memory .memory-editor {grid-template-columns: 150px minmax(0,1fr) auto}
 }
-.history-actions {margin:8px 0 20px}
+.history-actions {margin:8px 0 20px;min-width:0;max-width:100%;overflow-wrap:anywhere}
 .history-actions .buttons {margin:6px 0}
+.capture-options .history-actions {flex-basis:100%;margin:0}
+.history-review {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:var(--space);
+  padding:calc(2 * var(--space));
+  background:var(--wash);
+  border:1px solid var(--edge);
+  border-radius:var(--radius);
+}
+.history-review :is(p,h3) {margin:0;font-size:14px}
+.history-review select {display:block;min-width:0;max-width:100%}
+.capture-options .history-review select {width:100%;margin:var(--space) 0 0}
+.history-actions button {max-width:100%;white-space:normal}
 
 .benchmark-grid {
   display: grid;
