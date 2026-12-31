@@ -717,3 +717,23 @@ it.each([
   expect(screen.queryByText('Enable voice')).toBeNull()
   expect(invoke).not.toHaveBeenCalledWith('watch_sample', expect.anything())
 })
+
+it('previews scoped daily totals without new requests and safely cancels full activity deletion', async () => {
+  const change = vi.fn(async () => new Response(null, { status: 204 }))
+  const api = serve(change)
+  await screen.findByText(/Take breaks/)
+  const requests = api.mock.calls.length
+  fireEvent.click(screen.getByText('Export activity JSON'))
+  fireEvent.change(screen.getByLabelText('Export scope'), { target: { value: 'recaps' } })
+  expect(screen.getByText(/1 daily recap.*5 min active.*1 min AFK/)).toBeVisible()
+  expect(api).toHaveBeenCalledTimes(requests)
+  fireEvent.click(screen.getByText('Cancel'))
+  fireEvent.click(screen.getByText('Delete activity history'))
+  expect(screen.getByText('What remains in Google')).toBeVisible()
+  expect(screen.getByText(/all activity intervals and daily recaps/i)).toBeVisible()
+  fireEvent.keyDown(screen.getByText('Cancel'), { key: 'Escape' })
+  expect(screen.getByText('Export activity JSON')).toHaveFocus()
+  expect(screen.queryByText('Confirm deletion')).toBeNull()
+  expect(screen.getByText(/Take breaks/)).toBeVisible()
+  expect(change).not.toHaveBeenCalled()
+})
