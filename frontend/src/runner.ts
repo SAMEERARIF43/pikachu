@@ -337,13 +337,15 @@ export class SampleRunner {
   protected remove(task: Task) {
     const index = this.tasks.indexOf(task)
     if (index < 0) return
+    // Local samples own a session brief. Keep the job visible if its purge fails.
+    if (!task.remote) {
+      const key = 'pebble.brief.' + task.job.job_id
+      sessionStorage.removeItem(key)
+      if (sessionStorage.getItem(key) !== null) throw Error('Local deletion unconfirmed')
+    }
     this.tasks.splice(index, 1)
     if (this.latest === task) delete this.latest
-    try {
-      sessionStorage.removeItem('pebble.brief.' + task.job.job_id)
-    } finally {
-      this.notify()
-    }
+    this.notify()
   }
   async deleteJob(task: Task) {
     this.remove(task)
