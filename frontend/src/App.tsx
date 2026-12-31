@@ -48,6 +48,7 @@ import { Gallery } from './Gallery'
 import { readLibrary } from './importPet'
 import { readPrefs, useDesktop, type Preferences } from './desktop'
 import { Detail } from './Detail'
+import { limitReason, withheld } from './outcomes'
 import { SampleRunner, displayState, unverifiedCompletion, type Task } from './runner'
 import { titles, samples, steps, type Sample } from './samples'
 
@@ -64,6 +65,7 @@ const scenarios = Object.keys(titles) as Sample[]
 const builtin = new SampleRunner()
 function group(t: Task): Tab {
   if (t.remote?.stopFence) return 'Needs attention'
+  if (withheld(t) || limitReason(t)) return 'Needs attention'
   if (t.remote?.calendarOnly) return 'History'
   if (unverifiedCompletion(t)) return t.remote?.error ? 'Needs attention' : 'Active'
   if (['partial', 'failed', 'needs_input'].includes(t.job.state)) return 'Needs attention'
@@ -72,13 +74,19 @@ function group(t: Task): Tab {
 function status(t: Task) {
   if (t.remote?.stopFence)
     return 'Stop pending confirmation'
+  if (withheld(t)) return 'Needs review'
+  if (limitReason(t)) return 'Incomplete'
   if (t.remote?.calendarOnly) return 'partial · calendar only'
   if (unverifiedCompletion(t)) return t.remote?.error ? 'Result unavailable' : 'Verifying result'
   return t.job.state.replace('_', ' ')
 }
 function last(t: Task) {
-  if (unverifiedCompletion(t)) return status(t)
+  if (t.remote?.stopFence || unverifiedCompletion(t)) return status(t)
+  if (withheld(t)) return 'Unsupported claim flagged'
+  const limit = limitReason(t)
+  if (limit) return limit
   const key = t.events.at(-1)?.display_key
+  if (t.job.state === 'partial' && key === 'brief.verified') return 'Full result not verified'
   if (key) return Object.hasOwn(steps, key) ? steps[key] : key
   return t.remote ? status(t) : 'Starting local sample'
 }
@@ -217,7 +225,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
   const preview = useAgent(() => openPalette(false))
   const agentState = preview.run?.job.state
   const states = [...active, ...attention].map((t) =>
-    unverifiedCompletion(t) ? (t.remote?.error ? 'failed' : 'queued') : t.job.state,
+    unverifiedCompletion(t) ? (t.remote?.error ? 'failed' : 'queued') : displayState(t),
   )
   if (agentState && !['completed', 'stopped'].includes(agentState)) states.push(agentState)
   const pose = companionPose(
@@ -336,6 +344,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
       return
     }
     const frame = requestAnimationFrame(() => {
+      if (heading.current?.contains(document.activeElement)) return
       heading.current?.focus({ preventScroll: true })
       heading.current?.scrollTo?.(0, 0)
     })
@@ -344,7 +353,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
   const observed = useRef(new Set<Task>())
   useEffect(() => {
     for (const task of all) {
-      if (task.job.state !== 'completed') observed.current.add(task)
+      if (displayState(task) !== 'completed') observed.current.add(task)
       else if (!unverifiedCompletion(task) && observed.current.delete(task)) cheer(true)
     }
     for (const task of observed.current) if (!all.includes(task)) observed.current.delete(task)
@@ -420,7 +429,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
       data-theme={prefs.light ? 'light' : 'dark'}
       className={
         'frame ' +
-        (prefs.reduced ? 'reduced ' : '') +
+        (prefs.reduced || prefs.plain ? 'reduced ' : '') +
         (collapsed && !welcome ? 'compact ' : '') +
         page
       }
@@ -553,8 +562,13 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
             </>
           )}
         </aside>
-        <main id="workspace" ref={heading} tabIndex={-1}>
-          <AgentBar {...preview} launcher={page === 'launcher'} review={page === 'agent' ? undefined : () => go('agent')} />
+        <main id="workspace" aria-label="Pebble workspace" ref={heading} tabIndex={-1}>
+          <AgentBar
+            {...preview}
+            focusStop={page === 'agent'}
+            launcher={page === 'launcher'}
+            review={page === 'agent' ? undefined : () => go('agent')}
+          />
           {page === 'agent' && <AgentPanel agent={preview.agent} run={preview.run} />}
           {page === 'launcher' && (
             <div className="launch-banner">
