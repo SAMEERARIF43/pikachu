@@ -1,11 +1,11 @@
-use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex,
-    },
-    thread,
-    time::Duration,
+#[cfg(target_os = "linux")]
+use gtk::{
+    cairo::{RectangleInt, Region},
+    prelude::*,
 };
+use std::sync::{atomic::AtomicBool, Mutex};
+#[cfg(not(target_os = "linux"))]
+use std::{sync::atomic::Ordering, thread, time::Duration};
 use tauri::{Manager, WebviewWindow};
 
 const SIDE: usize = 128;
@@ -14,6 +14,8 @@ const SIDE: usize = 128;
 pub struct Companion {
     pub shortcut_unavailable: AtomicBool,
     pub visible: AtomicBool,
+    #[cfg(target_os = "linux")]
+    pub show_on_start: AtomicBool,
     mask: Mutex<(u32, Vec<u8>)>,
 }
 
@@ -52,6 +54,56 @@ pub fn update_mask(
     Ok(current.0)
 }
 
+// On Wayland and XWayland a click-through window cannot reliably track the
+// global pointer. Give GTK the clickable pixels, even before the pointer enters.
+#[cfg(target_os = "linux")]
+fn input_region(mask: &[u8], width: i32, height: i32) -> Region {
+    let mut spans = Vec::new();
+    for row in 0..height {
+        let y = (row as f64 + 0.5) / height as f64;
+        let mut start = None;
+        for col in 0..=width {
+            let x = (col as f64 + 0.5) / width as f64;
+            if hit(mask, x, y) {
+                start.get_or_insert(col);
+            } else if let Some(left) = start.take() {
+                spans.push(RectangleInt::new(left, row, col - left, 1));
+            }
+        }
+    }
+    Region::create_rectangles(&spans)
+}
+
+#[cfg(target_os = "linux")]
+fn shape(window: &gtk::ApplicationWindow, state: &Companion) {
+    let (width, height) = (window.allocated_width(), window.allocated_height());
+    if width <= 1 || height <= 1 {
+        return;
+    }
+    if let Ok(mask) = state.mask.lock() {
+        let region = input_region(&mask.1, width, height);
+        drop(mask);
+        window.input_shape_combine_region(Some(&region));
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn refresh(pet: &WebviewWindow) {
+    if let Ok(window) = pet.gtk_window() {
+        shape(&window, &pet.state::<Companion>());
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn start(pet: WebviewWindow) {
+    if let Ok(window) = pet.gtk_window() {
+        window.connect_size_allocate(move |window, _| {
+            shape(window, &pet.state::<Companion>());
+        });
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
 fn interactive(pet: &WebviewWindow, state: &Companion) -> tauri::Result<bool> {
     let cursor = pet.cursor_position()?;
     let origin = pet.inner_position()?;
@@ -66,6 +118,7 @@ fn interactive(pet: &WebviewWindow, state: &Companion) -> tauri::Result<bool> {
     ))
 }
 
+#[cfg(not(target_os = "linux"))]
 pub fn start(pet: WebviewWindow) {
     // Native cursor queries still work when the webview receives no pointer events.
     thread::spawn(move || {
@@ -87,6 +140,27 @@ pub fn start(pet: WebviewWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gtk_input_tracks_the_silhouette_across_sizes_and_keeps_the_hide_button() {
+        let mut mask = vec![0; SIDE * SIDE];
+        for row in mask.chunks_mut(SIDE) {
+            row[SIDE / 4..SIDE / 2].fill(1);
+            row[SIDE * 3 / 4..].fill(1);
+        }
+        for size in [88, 128, 180, 200] {
+            let region = input_region(&mask, size, size);
+            assert!(!region.contains_point(0, 0));
+            assert!(region.contains_point(size / 4, size / 2));
+            assert!(!region.contains_point(size / 2, size / 2));
+            assert!(region.contains_point(size - 1, size - 1));
+            let fallback = input_region(&[], size, size);
+            assert!(fallback.contains_point(size / 2, size / 2));
+            assert!(fallback.contains_point(size * 87 / 100, size * 13 / 100));
+            assert!(!fallback.contains_point(0, 0));
+        }
+    }
 
     #[test]
     fn binary_masks_only_and_invalidation_fences_late_updates() {

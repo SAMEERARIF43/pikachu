@@ -22,7 +22,7 @@ impl StopRecord {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         // Reserve the final JS-safe generation for permanent fail-closed exhaustion.
         let stop_generation = NEXT
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
                 (n < MAX_SAFE).then_some(n + 1)
             })
             .unwrap_or(MAX_SAFE);

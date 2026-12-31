@@ -19,6 +19,10 @@ Use Node.js 24 and npm 11. Run `npm ci`, then `npm run typecheck`, `npm run buil
 
 ## Desktop sample
 
+On Ubuntu with the desktop build dependencies installed, run `bash scripts/install-linux-desktop.sh` from the repo root. This installs a per-user launcher with bundled frontend assets. Repeat after code changes to refresh the installed copy.
+
+Open **Pebble** from the app menu or double-click the desktop shortcut. You can also run `gtk-launch app.pebble.Companion`. Hold the left mouse button on the pet, drag it and release to leave it there. A click opens the assistant. The × hides the pet. Launching the shortcut again or pressing **Ctrl+Shift+P** while Pebble is running brings it back. Choose **Quit** in the tray to exit.
+
 - Browser development uses `npm run dev` on loopback port 1420. On an Apple silicon Mac with Xcode command-line tools and an up-to-date stable Rust toolchain, run `npm run desktop` instead. A development server and the Tauri dev command cannot both own that port.
 - After installing and caching dependencies, a packaged app uses only bundled assets. For native verification run `cargo check --manifest-path backend/native/Cargo.toml --target aarch64-apple-darwin`. Verify tray, drag, multiple displays, shortcut conflicts, focus and VoiceOver on hardware. Transparent windows use the macOS private API feature, which affects Mac App Store distribution.
 - Try sample runs the fictional Northwind brief. Skip opens all four cases. The launcher matches preset keywords locally. Press Command+Shift+Space, Enter to submit, Shift+Enter for a newline and Escape to dismiss. Quitting stops local work. Closing the Tauri panel hides it and leaves the app running.

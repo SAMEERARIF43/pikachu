@@ -8,7 +8,7 @@ mod watcher;
 mod uia;
 mod teaching;
 #[cfg(target_os = "linux")]
-use gtk::{gdk, prelude::*};
+use gtk::{gdk, gio, prelude::*};
 use placement::{Area, Point};
 use std::{
     path::PathBuf,
@@ -56,11 +56,18 @@ fn pet_ready(app: AppHandle) {
 
 #[tauri::command]
 fn pet_mask(
+    window: WebviewWindow,
     state: tauri::State<'_, Companion>,
     mask: Option<Vec<u8>>,
     epoch: Option<u32>,
 ) -> Result<u32, String> {
-    companion::update_mask(&state, mask, epoch)
+    if window.label() != "pet" {
+        return Err("Companion required".into());
+    }
+    let result = companion::update_mask(&state, mask, epoch);
+    #[cfg(target_os = "linux")]
+    companion::refresh(&window);
+    result
 }
 
 fn visibility(app: &AppHandle, show: bool) {
@@ -273,6 +280,15 @@ fn configure_pet(app: AppHandle, size: String, hidden: bool, on_top: bool) -> Re
     };
     let err = |e: tauri::Error| e.to_string();
     let visible = pet.is_visible().map_err(err)?;
+    // Only the first configuration after an explicit desktop launch can
+    // override a previously hidden companion. Later hides still take effect.
+    #[cfg(target_os = "linux")]
+    let hidden = if state.show_on_start.swap(false, Ordering::Relaxed) && hidden {
+        let _ = app.emit_to("main", "panel", "show-pet");
+        false
+    } else {
+        hidden
+    };
     if hidden {
         let saved = settle(&pet);
         pet.hide().map_err(err)?;
@@ -297,6 +313,25 @@ fn configure_pet(app: AppHandle, size: String, hidden: bool, on_top: bool) -> Re
     placed.map(|_| state.shortcut_unavailable.load(Ordering::Relaxed))
 }
 
+#[cfg(target_os = "linux")]
+fn desktop_launcher() -> Option<gio::Application> {
+    // Forward subsequent launches to the running companion on the user's
+    // session bus. No second pair of windows or global shortcuts.
+    let launcher =
+        gio::Application::new(Some("app.pebble.Companion"), gio::ApplicationFlags::empty());
+    launcher
+        .register(gio::Cancellable::NONE)
+        .expect("Cannot register Pebble launcher");
+    if launcher.is_remote() {
+        launcher.activate();
+        if let Some(bus) = launcher.dbus_connection() {
+            let _ = bus.flush_sync(gio::Cancellable::NONE);
+        }
+        return None;
+    }
+    Some(launcher)
+}
+
 pub fn run() {
     // GTK Wayland does not expose global coordinates. Use XWayland when
     // available, respecting explicit backend selection and Wayland-only hosts.
@@ -304,8 +339,19 @@ pub fn run() {
     if std::env::var_os("GDK_BACKEND").is_none() && std::env::var_os("DISPLAY").is_some() {
         std::env::set_var("GDK_BACKEND", "x11");
     }
+    let companion = Companion::default();
+    #[cfg(target_os = "linux")]
+    let launcher = if std::env::args_os().any(|arg| arg == "--show-pet") {
+        let Some(launcher) = desktop_launcher() else {
+            return;
+        };
+        companion.show_on_start.store(true, Ordering::Relaxed);
+        Some(launcher)
+    } else {
+        None
+    };
     tauri::Builder::default()
-        .manage(Companion::default())
+        .manage(companion)
         .manage(Mutex::new(watcher::Watcher::default()))
         .invoke_handler(tauri::generate_handler![
             launch,
@@ -433,7 +479,14 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("Pebble desktop failed to start")
-        .run(|app, event| {
+        .run(move |app, event| {
+            #[cfg(target_os = "linux")]
+            if matches!(event, tauri::RunEvent::Ready) {
+                if let Some(launcher) = &launcher {
+                    let handle = app.clone();
+                    launcher.connect_activate(move |_| visibility(&handle, true));
+                }
+            }
             if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
                 if let Some(pet) = app.get_webview_window("pet") {
                     if let Err(err) = settle(&pet) {
