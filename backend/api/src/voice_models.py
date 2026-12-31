@@ -8,14 +8,30 @@ from threading import Event, Lock
 class LocalMic:
     """PortAudio via sounddevice. Open lazily and suspend during STT and TTS."""
 
-    def __init__(self):
+    def __init__(self, device=None):
         import sounddevice
 
+        self.device = device
         self.stream = sounddevice.RawInputStream(
-            samplerate=16000, channels=1, dtype="int16", blocksize=2560
+            samplerate=16000,
+            channels=1,
+            dtype="int16",
+            blocksize=2560,
+            device=device,
         )
         self.lock = Lock()
         self.closed = Event()
+
+    @classmethod
+    def available_devices(cls):
+        """Return the sounddevice device list for the composition root to present.
+
+        The caller validates a requested microphone device before constructing
+        LocalMic; an invalid device raises from sounddevice at stream open.
+        """
+        import sounddevice
+
+        return sounddevice.query_devices()
 
     def read(self):
         # Poll availability so close never races a blocking PortAudio read.

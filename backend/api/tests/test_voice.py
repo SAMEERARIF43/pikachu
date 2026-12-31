@@ -384,6 +384,7 @@ async def test_mic_wipes_device_block(monkeypatch, overflow):
     assert mic.read() is None
 
 
+<<<<<<< HEAD
 async def test_mute_during_initial_privacy_check(rig, monkeypatch):
     from src import voice
 
@@ -406,3 +407,55 @@ async def test_mute_during_initial_privacy_check(rig, monkeypatch):
         release.set()
         assert (await starting).json()["state"] == "muted"
     assert not jobs(rig)
+=======
+async def test_local_mic_device_passthrough(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from src.voice_models import LocalMic
+
+    created = {}
+
+    def raw_input_stream(**kwargs):
+        created.update(kwargs)
+        return SimpleNamespace(
+            active=True,
+            read_available=0,
+            read=lambda count: (bytearray(count), False),
+            close=lambda: None,
+        )
+
+    monkeypatch.setitem(
+        sys.modules, "sounddevice", SimpleNamespace(RawInputStream=raw_input_stream)
+    )
+
+    mic = LocalMic(device="usb-mic-1")
+    assert created["device"] == "usb-mic-1"
+    assert mic.device == "usb-mic-1"
+    assert created["samplerate"] == 16000 and created["channels"] == 1
+    assert created["dtype"] == "int16" and created["blocksize"] == 2560
+    mic.close()
+
+    created.clear()
+    mic = LocalMic()
+    assert created["device"] is None
+    mic.close()
+
+
+async def test_local_mic_available_devices(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from src.voice_models import LocalMic
+
+    devices = [
+        {"name": "default", "index": 0, "max_input_channels": 2},
+        {"name": "usb-mic-1", "index": 1, "max_input_channels": 1},
+    ]
+    monkeypatch.setitem(
+        sys.modules,
+        "sounddevice",
+        SimpleNamespace(query_devices=lambda: devices, RawInputStream=lambda **kwargs: None),
+    )
+    assert LocalMic.available_devices() == devices
+>>>>>>> f493d90 (The Voice Over inn the Pet si Working on it)
