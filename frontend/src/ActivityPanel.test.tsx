@@ -737,3 +737,33 @@ it('previews scoped daily totals without new requests and safely cancels full ac
   expect(screen.getByText(/Take breaks/)).toBeVisible()
   expect(change).not.toHaveBeenCalled()
 })
+
+it('keeps history until the activity API confirms permanent deletion', async () => {
+  serve(async () => new Response(null, { status: 202 }))
+  await screen.findByText(/Take breaks/)
+  fireEvent.click(screen.getByText('Delete activity history'))
+  expect(screen.getByText(/Tracking and project labels will turn off/)).toHaveTextContent(
+    'Privacy Pause stays unchanged',
+  )
+  fireEvent.click(screen.getByText('Confirm deletion'))
+  expect(await screen.findByText(/Activity deletion unconfirmed/)).toBeVisible()
+  expect(screen.getByText(/Take breaks/)).toBeVisible()
+  expect(screen.queryByText(/Activity history deleted/)).toBeNull()
+})
+
+it('distinguishes a confirmed purge from failure refreshing the controls', async () => {
+  const api = serve(async () => new Response(null, { status: 204 }))
+  await screen.findByText(/Take breaks/)
+  const respond = api.getMockImplementation()!
+  let erased = false
+  api.mockImplementation(async (url, request) => {
+    if (erased && url.endsWith('/activity')) return new Response(null, { status: 503 })
+    if (request.method === 'DELETE') erased = true
+    return respond(url, request)
+  })
+  fireEvent.click(screen.getByText('Delete activity history'))
+  fireEvent.click(screen.getByText('Confirm deletion'))
+  expect(await screen.findByText(/could not refresh tracking settings/i)).toBeVisible()
+  expect(screen.getByText(/Activity history deleted/)).toHaveAttribute('aria-live', 'polite')
+  expect(screen.queryByText(/Change unconfirmed|Take breaks/)).toBeNull()
+})
