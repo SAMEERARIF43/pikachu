@@ -1578,6 +1578,12 @@ kbd {font: 12px var(--system); border: 1px solid var(--edge); border-radius: 5px
 .agent-bar .row, .agent-review .row {flex-wrap: wrap; gap: var(--space)}
 .agent-bar button.agent-stop {color: var(--danger); border: 1px solid currentColor; margin-left: auto}
 .agent-panel {max-width: 780px; margin: auto; overflow-wrap: anywhere}
+.simulation-label {color: var(--mint); font-weight: 650}
+.simulation-list {display: grid; gap: var(--space); margin-block: var(--inset)}
+.simulation-rows {display: grid; gap: var(--space); max-height: 10rem; overflow-y: auto; padding: 4px}
+.simulation-rows button {justify-content: start; overflow-wrap: anywhere; text-align: left}
+.agent-panel .buttons {flex-wrap: wrap}
+.agent-panel [aria-pressed=true] {background: var(--tint); color: var(--mint); border-color: currentColor}
 .agent-panel h2 {margin: var(--inset) 0 var(--space)}
 .agent-review {background: var(--panel); padding: var(--inset); border-radius: var(--radius); margin-block: var(--inset)}
 .agent-review dl {display: grid; grid-template-columns: auto 1fr; gap: var(--space) var(--inset)}
