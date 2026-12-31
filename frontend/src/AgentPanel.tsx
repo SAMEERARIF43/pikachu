@@ -90,9 +90,11 @@ export function AgentBar({
   notice,
   action,
   launcher,
+  focusStop,
   review,
 }: ReturnType<typeof useAgent> & {
   launcher: boolean
+  focusStop?: boolean
   review?: (() => void) | undefined
 }) {
   const active = run && ['running', 'needs_input', 'stopping'].includes(run.job.state)
@@ -111,6 +113,7 @@ export function AgentBar({
           {run.pending && <span role="status">Stop pending confirmation</span>}
           <button
             className="agent-stop"
+            autoFocus={focusStop}
             disabled={!!run.pending && !run.retry}
             onClick={() =>
               run.retry ? agent.retry() : agent.stop(launcher ? 'companion_launcher' : 'workspace')
@@ -154,7 +157,7 @@ export function AgentPanel({ agent, run }: { agent: AgentDemo; run: Run | undefi
           sent or executed.
         </p>
       )}
-      {run?.job.state === 'stopped' && <p role="status">Local preview stopped</p>}
+      {run?.job.state === 'stopped' && <p role="status" aria-live="polite">Local preview stopped</p>}
       {agent.canRun && run && request && !run.invalid && (
         <ApprovalPreview
           job={run.job}

@@ -1,3 +1,4 @@
+import { limitReason, withheld } from './outcomes'
 import { apiNotice } from './api'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -188,7 +189,7 @@ function Draft({
           <button onClick={() => confirm(false)}>Keep editing</button>
         </div>
       )}
-      <small role="status">
+      <small role="status" aria-live="polite">
         {notice ||
           (dirty
             ? 'Unsaved edits'
@@ -202,28 +203,32 @@ function Draft({
 
 function Result({ task, runner }: { task: Task; runner: SampleRunner }) {
   const b = task.brief!
+  const incomplete = task.job.state === 'partial' || !!limitReason(task)
   return (
     <>
       <div className="results">
         <section className="facts">
-          <h2>
-            <ShieldCheck /> Verified Evidence
-          </h2>
-          <h3>
-            <History />
-            Last decision
-          </h3>
-          <p>{b.last_decision?.statement ?? 'Unknown without email context.'}</p>
-          <h3>
-            <ListChecks />
-            Commitments
-          </h3>
-          {b.commitments.length === 0 && <p>Unknown without email context.</p>}
-          {b.commitments.map((c) => (
-            <p key={c.deliverable}>
-              {c.owner ?? 'Owner unknown'} · {c.deliverable} · {c.due_date ?? 'No date confirmed'}
-            </p>
-          ))}
+          <section aria-labelledby="verified-evidence">
+            <h2 id="verified-evidence">
+              <ShieldCheck /> Verified Evidence
+            </h2>
+            <h3>
+              <History />
+              Last decision
+            </h3>
+            <p>{b.last_decision?.statement ?? 'Unknown without email context.'}</p>
+            <h3>
+              <ListChecks />
+              Commitments
+            </h3>
+            {b.commitments.length === 0 && <p>Unknown without email context.</p>}
+            {b.commitments.map((c) => (
+              <p key={c.deliverable}>
+                {c.owner ?? 'Owner unknown'} · {c.deliverable} · {c.due_date ?? 'No date confirmed'}
+              </p>
+            ))}
+            <Evidence brief={b} live={!!task.remote?.live} />
+          </section>
           <h3>
             <Lightbulb />
             Suggested agenda
@@ -248,9 +253,11 @@ function Result({ task, runner }: { task: Task; runner: SampleRunner }) {
           )}
           <p>
             {b.missing_context.join(' ') ||
-              (task.remote?.live
-                ? 'Metadata only. Email bodies and event descriptions were not used.'
-                : 'No gaps in the selected sample sources.')}
+              (incomplete
+                ? 'Work stopped before the full brief could be confirmed.'
+                : task.remote?.live
+                  ? 'Metadata only. Email bodies and event descriptions were not used.'
+                  : 'No gaps in the selected sample sources.')}
           </p>
           {task.remote &&
             runner instanceof ApiRunner &&
@@ -285,9 +292,8 @@ function Result({ task, runner }: { task: Task; runner: SampleRunner }) {
           {!task.remote && task.sample === 'revoked-gmail' && task.job.state === 'partial' && (
             <ConsentPreview recover={(choice) => runner.recover(task, choice)} />
           )}
-          <Evidence brief={b} live={!!task.remote?.live} />
         </section>
-        {b.draft && <Draft task={task} runner={runner} initial={b.draft} />}
+        {!incomplete && b.draft && <Draft task={task} runner={runner} initial={b.draft} />}
       </div>
       {task.discarded && <p role="status">Draft discarded. Nothing sent.</p>}
     </>
@@ -297,6 +303,9 @@ function Result({ task, runner }: { task: Task; runner: SampleRunner }) {
 export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
   const { job, meeting, events, inputs } = task
   const state = job.state
+  const limit = limitReason(task)
+  const flagged = withheld(task)
+  const incomplete = flagged || !!limit || state === 'partial'
   const meetingHeading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     // Recovery replaces the focused controls when the job revision changes.
@@ -472,6 +481,30 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
           </button>
         )}
       </div>
+      {incomplete && (
+        <section className="work-summary" aria-label="Work summary" aria-live="polite">
+          <div>
+            <h3>Verified work</h3>
+            <p>
+              {meeting && task.sources.has(meeting.event_id)
+                ? 'Calendar meeting confirmed.'
+                : 'No verified results available.'}
+            </p>
+          </div>
+          <div>
+            <h3>Not completed / limit reached</h3>
+            {flagged && <p>Unsupported claim flagged — not backed by authorized sources</p>}
+            {limit && <p>{limit}. The full brief is incomplete.</p>}
+            {!limit && !flagged && (
+              <p>
+                {task.sample === 'revoked-gmail'
+                  ? 'Email context is unavailable. No email decisions were verified.'
+                  : 'Some requested work could not be verified.'}
+              </p>
+            )}
+          </div>
+        </section>
+      )}
       <section className="timeline">
         <h3>Progress timeline</h3>
         {!events.length && (
@@ -485,9 +518,13 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
           {events.map((event) => (
             <li key={event.sequence} aria-current={event === events.at(-1) ? 'step' : undefined}>
               <span className="milestone">{event.sequence}</span>
-              {task.remote && event.type === 'completed'
-                ? 'Server reported completion'
-                : Object.hasOwn(steps, event.display_key) ? steps[event.display_key] : event.display_key}
+              {incomplete && (event.type === 'completed' || event.display_key === 'brief.verified')
+                ? 'Full result not verified'
+                : limit && event.revision === job.version && ['partial', 'failed'].includes(event.type)
+                  ? limit
+                  : task.remote && event.type === 'completed'
+                    ? 'Server reported completion'
+                    : Object.hasOwn(steps, event.display_key) ? steps[event.display_key] : event.display_key}
               <time dateTime={event.timestamp_utc}>
                 {new Date(event.timestamp_utc).toLocaleTimeString()}
               </time>
@@ -496,9 +533,9 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
         </ol>
         {task.rejected > 0 && <small>Ignored a late result from the previous meeting.</small>}
       </section>
-      {task.brief && <Result task={task} runner={runner} />}
+      {task.brief && !flagged && <Result task={task} runner={runner} />}
       {state === 'stopped' && <p>Stopped. No further steps will run. Nothing was sent.</p>}
-      {state === 'failed' && (
+      {state === 'failed' && !incomplete && !task.remote && (
         <p>Could not verify or save the sample. Check local storage and try again.</p>
       )}
     </>

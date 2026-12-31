@@ -1,3 +1,4 @@
+import { limitReason, reviewBrief, withheld } from './outcomes'
 import { acceptEvent, parse, redirect, verifyBrief } from './contracts'
 import type { Job, JobEvent, MeetingBrief, Scenario } from '@pikachu/contracts'
 import { calendarOnly, samples, type Meeting, type Sample } from './samples'
@@ -26,6 +27,7 @@ export interface Task {
     controls: import('./api').Action[]
   }
   deleting?: boolean
+  unsupportedRevision?: number
   draftId?: string
   request_key: string
   sample: Sample
@@ -66,10 +68,12 @@ function verifyResult(task: Task) {
   const scope = { job_id: task.job.job_id, revision: task.job.version }
   Object.assign(result, scope, { artifact_id: scope.job_id + '-' + scope.revision })
   if (result.draft) Object.assign(result.draft, scope)
-  const stored = JSON.stringify(verifyBrief(task.job, result, task.sources))
+  const check = (data: unknown) =>
+    reviewBrief(task, data, () => verifyBrief(task.job, data, task.sources))
+  const stored = JSON.stringify(check(result))
   const key = 'pebble.brief.' + scope.job_id
   sessionStorage.setItem(key, stored)
-  task.brief = verifyBrief(task.job, JSON.parse(sessionStorage.getItem(key)!), task.sources)
+  task.brief = check(JSON.parse(sessionStorage.getItem(key)!))
 }
 
 export function unverifiedCompletion(t: Task) {
@@ -80,6 +84,7 @@ export function unverifiedCompletion(t: Task) {
   )
 }
 export function displayState(t: Task) {
+  if (t.job.state === 'completed' && (withheld(t) || limitReason(t))) return 'partial'
   return unverifiedCompletion(t) ? (t.remote?.error ? 'failed' : 'running') : t.job.state
 }
 
@@ -165,7 +170,7 @@ export class SampleRunner {
         mark('t_confirmed_receipt')
       if (task.meeting && task.marks.t_first_useful_result !== undefined) mark('t_first_useful_result')
       if (
-        task.job.state === 'completed' &&
+        displayState(task) === 'completed' &&
         task.brief?.revision === task.job.version &&
         task.marks.t_verified_completion !== undefined
       )
@@ -253,7 +258,7 @@ export class SampleRunner {
       if (next.type === 'evidence_ready') task.marks.t_first_useful_result ??= performance.now()
     } catch {
       task.brief = null
-      emit(task, { type: 'failed', step: 'verify', display_key: 'Verification or local storage failed' })
+      emit(task, { type: 'failed', step: 'verify', display_key: 'brief.invalid' })
       return this.release(task)
     }
     if (!task.plan.length || next.type === 'input_needed') return this.release(task)
@@ -352,7 +357,7 @@ export class SampleRunner {
   }
 
   save(task: Task, draft: MeetingBrief['draft']) {
-    if (!task.brief?.draft || task.job.state !== 'completed') return
+    if (!task.brief?.draft || displayState(task) !== 'completed') return
     const updated = verifyBrief(task.job, { ...task.brief, draft }, task.sources)
     if (!task.remote) sessionStorage.setItem('pebble.brief.' + task.job.job_id, JSON.stringify(updated))
     task.brief = updated

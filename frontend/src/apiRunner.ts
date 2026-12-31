@@ -1,3 +1,4 @@
+import { reviewBrief } from './outcomes'
 import { liveCalendarId, verifyLiveBrief } from './liveBrief'
 import { Workspace } from './workspace'
 import type { Job, JobEvent } from '@pikachu/contracts'
@@ -623,12 +624,12 @@ export class ApiRunner extends SampleRunner {
     const draft = s.artifacts.find((a) => a.kind === 'draft')
     if (!brief) throw Error('Missing brief')
     const data = await this.client.artifact(brief, signal)
+    if (signal.aborted || s.version !== t.job.version) return
     let b
     let allowed: Set<string>
     if (t.remote?.live) {
-      const verified = verifyLiveBrief(s, data, s.meeting_id)
-      b = verified.brief
-      allowed = verified.allowed
+      b = reviewBrief(t, data, () => verifyLiveBrief(s, data, s.meeting_id).brief)
+      allowed = new Set(b.evidence.map((source) => source.source_id))
     } else {
       if (!t.meeting) throw Error('Missing meeting')
       allowed = new Set([t.meeting.event_id])
@@ -647,7 +648,8 @@ export class ApiRunner extends SampleRunner {
       if (mail)
         for (const m of t.inputs.messages)
           if (m.sender === t.meeting.organizer) allowed.add(m.source_id)
-      b = verifyBrief(s, data, allowed)
+      if (signal.aborted || s.version !== t.job.version) return
+      b = reviewBrief(t, data, () => verifyBrief(s, data, allowed))
     }
     if (
       b.artifact_id !== brief.artifact_id ||
@@ -668,6 +670,7 @@ export class ApiRunner extends SampleRunner {
         throw Error('Wrong draft')
     }
     if (signal.aborted || s.version !== t.job.version) return
+    delete t.unsupportedRevision
     t.sources = allowed
     t.brief = b
     t.meeting = b.meeting

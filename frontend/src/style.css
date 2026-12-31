@@ -835,15 +835,6 @@ time {
     animation: sleep 4s ease-in-out infinite;
   }
 }
-.reduced * {
-  animation: none;
-  transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition: none;
-  }
-}
 @media (max-width: 980px), (max-height: 710px) {
   .frame {
     border-radius: 0;
@@ -1116,6 +1107,7 @@ body:not(.transparent) #root:has(.frame:not(.welcome)) {width: 100%}
 .frame .brand .rail-toggle {background: none; border: none}
 .brand .rail-toggle svg {background: none; color: var(--muted); padding: 0; border-radius: 0}
 .frame :focus-visible:not(main) {outline: 3px solid var(--focus); outline-offset: 3px}
+.frame main:focus-visible {outline: 2px solid var(--focus); outline-offset: -3px}
 .skip-main {position: fixed; top: 0; left: 0; transform: translateY(-150%); padding: 10px; z-index: 5}
 .skip-main:focus {transform: translate(10px,10px); background: var(--panel); color: inherit}
 .command-key, .palette .search button {color: var(--muted)}
@@ -1228,9 +1220,12 @@ kbd {font: 12px var(--system); border: 1px solid var(--edge); border-radius: 5px
   .frame:not(.reduced) .timeline li[aria-current] {animation: arrive .28s ease-out}
 }
 @media (prefers-reduced-motion: reduce) {
-  .frame * {animation: none !important; transition: none !important}
+  *, *::before, *::after {animation: none !important; transition: none !important}
 }
-.frame.reduced * {animation: none !important; transition: none !important}
+.reduced, .reduced *, .reduced *::before, .reduced *::after {
+  animation: none !important;
+  transition: none !important;
+}
 [data-theme=light] :is(h3,legend,label,.facts p,.timeline li) {color: #263f48}
 [data-theme=light] :is(input:not([type=checkbox]),textarea,select,.composer) {
   color: inherit;
@@ -1438,7 +1433,18 @@ kbd {font: 12px var(--system); border: 1px solid var(--edge); border-radius: 5px
 .detail .meeting h3 {color: var(--mint)}
 .detail .meeting h2 {margin-top: 5px; font-size: 28px}
 .detail .buttons:empty {display: none}
-.detail-top {margin: 0 0 4px}
+.detail-top {margin: 0 0 4px; flex-wrap: wrap}
+.work-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: var(--inset);
+  border-block: 1px solid var(--edge);
+  padding-block: var(--inset);
+  overflow-wrap: anywhere;
+}
+.work-summary h3 {margin: 0; color: var(--mint)}
+.work-summary div + div h3 {color: var(--warning)}
+.work-summary p {margin: var(--space) 0 0}
 .detail .timeline {color: var(--muted)}
 .timeline li:not(:last-child)::after {background: color-mix(in srgb, var(--mint) 38%, transparent)}
 .timeline time {font-variant-numeric: tabular-nums; font-size: 11px}
