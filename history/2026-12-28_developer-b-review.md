@@ -1,0 +1,19 @@
+# Developer B remaining work on main
+Agent: @Codex with @auditor, @security-tester and @qa-tester · Date: 2026-12-28 16:34 PKT
+
+## Done
+- Compared the outer gitlink at `13f2170` with nested main at `eec7676` using local refs. Reviewed the 33-commit range (154 changed files), the startup record and the unstaged team plan proposals. No application, checklist, ownership or milestone changes.
+- On Ubuntu with Node 26.15.1 and npm 11.21.3, `npm run typecheck` passed. Plain `npm test` failed in the frontend with unavailable Web Storage. `NODE_OPTIONS=--no-experimental-webstorage npm test` passed all 116 frontend tests and all three contract files. `node --test --test-isolation=none --test-reporter=tap packages/contracts/src/*.test.ts` confirmed 21 passing contract cases. `npm run build -w @pikachu/frontend -- --outDir "$outdir/bundle"` passed in a temporary directory with a chunk-size warning.
+- In `backend/api` with Python 3.14.4, QA ran `.venv/bin/python -m pytest -q --tb=no -p no:cacheprovider` with loopback enabled. All 105 tests passed with one Starlette deprecation warning. `.venv/bin/ruff check --no-cache .` and `.venv/bin/ruff format --no-cache --check .` passed. A separate in-process privacy check timed out in the sandbox and reproduced the issue below on a disposable ledger outside it.
+- `git diff --check 13f2170 HEAD` passed. No live Google, personal database, native hardware, microphone, real recording or release verification.
+
+## Found
+- **High** — `backend/api/start.sh:17–21` prints configured session mappings. An independent Bash check with placeholders also reproduced invalid JSON from the fallback quoting. Require private configuration and avoid logging the mapping. Replace any real sessions that were exposed.
+- **High** — `backend/api/src/activity.py:196–210` clears Privacy Pause on deletion. With an isolated synthetic session, pausing blocked a new teaching request (403). Deleting activity returned 204, disabled tracking and cleared pause. The same teaching request then succeeded (201) without a resume. Preserve pause and test across restart, including voice and teaching.
+- **Milestone 3.5** — PRs #25, #30 and #32 are merged. Authenticated jobs, replay, the WAL migration, typed summaries, scheduled recaps and Playbook APIs exist. Configurable expiry is missing. The panel calculates totals from intervals in `frontend/src/ActivityPanel.tsx:247–260`. Compare those with the typed API responses on Windows. The backend reports committed sequence 1 and the client starts replay at 0. Record joint acceptance.
+- **Voice and Playbooks** — `backend/api/src/main.py:5` provides neither the voice factory nor a read-only UIA snapshot. The default API reported voice unavailable. Benchmark and wire local models, then prove offline cancellation and queue admission. Coordinate with A on semantic targets and dry runs. Keep live demonstration recording off until the milestone passes.
+- **Pilot** — `backend/api/src/live.py:30–127` selects the earliest meeting and returns metadata. Resolve ambiguity before mail retrieval, support exact sources and conflicting commitments, and coordinate the evidence check in `frontend/src/liveBrief.ts:37–38` with A. Verify cache cleanup after disconnect, deletion after restore, monetary limits, cost reporting, kill switch and rollback. Live consent and joint T01–T12 evidence remain open.
+- **Later work** — B still owns grounded companion Q&A and richer local coaching, then Phase 5 routing and approval checks. The local Voice ID, command routing and setup diagnostics additions are proposals.
+
+## Next
+- @Developer-B should address the startup and pause defects first, implement scoped retention and verify authenticated recovery, pause, deletion, reconnect and summaries with @Developer-A before enabling live teaching.
