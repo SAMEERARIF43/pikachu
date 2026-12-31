@@ -1009,6 +1009,27 @@ time {
 .consent-preview .surface p {margin:0}
 .consent-preview .surface p {padding:0}
 .consent-preview .surface {margin-inline:0}
+.settings .memory :is(p, article, dl, dd, .buttons) {margin:0}
+.memory {container-type:inline-size}
+.memory .row {flex-wrap:wrap}
+.memory .memory-mode {color:var(--mint);font-weight:600}
+.memory :is(.memory-editor, dl) {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%, 140px),1fr));
+  gap:calc(1.5 * var(--space));
+}
+.memory dl {font-size:var(--secondary)}
+.memory dt {color:var(--muted)}
+.memory .memory-editor {
+  padding-block:calc(2 * var(--space));
+  border-block:1px solid var(--edge);
+  align-items:end;
+}
+.memory :is(label, input, select) {min-width:0}
+.settings .memory select {width:100%;margin:var(--space) 0 0}
+@container (min-width: 600px) {
+  .memory .memory-editor {grid-template-columns: 150px minmax(0,1fr) auto}
+}
 .history-actions {margin:8px 0 20px}
 .history-actions .buttons {margin:6px 0}
 
