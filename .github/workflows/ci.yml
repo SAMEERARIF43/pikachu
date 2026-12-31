@@ -55,6 +55,20 @@ jobs:
       - run: cargo check --manifest-path backend/native/Cargo.toml
       - run: cargo test --manifest-path backend/native/Cargo.toml --lib
 
+  backend-startup:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ["windows-latest", "macos-latest"]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+      - run: uv run --locked --python 3.12 pytest -q tests/test_start.py
+        working-directory: backend/api
+
   backend-python:
     runs-on: ubuntu-latest
     defaults:
