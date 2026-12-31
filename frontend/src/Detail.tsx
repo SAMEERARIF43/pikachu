@@ -18,7 +18,7 @@ import {
   Square,
   Trash2,
 } from 'lucide-react'
-import type { MeetingBrief, PrivateDraft } from '@pikachu/contracts'
+import type { JobEvent, MeetingBrief, PrivateDraft } from '@pikachu/contracts'
 import { steps, type Meeting } from './samples'
 import { Consent, ConsentPreview } from './Consent'
 import { ApiRunner } from './apiRunner'
@@ -306,6 +306,14 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
   const limit = limitReason(task)
   const flagged = withheld(task)
   const incomplete = flagged || !!limit || state === 'partial'
+  function stepLabel(event: JobEvent) {
+    if (incomplete && (event.type === 'completed' || event.display_key === 'brief.verified'))
+      return 'Full result not verified'
+    if (limit && event.revision === job.version && ['partial', 'failed'].includes(event.type))
+      return limit
+    if (task.remote && event.type === 'completed') return 'Server reported completion'
+    return Object.hasOwn(steps, event.display_key) ? steps[event.display_key] : event.display_key
+  }
   const meetingHeading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     // Recovery replaces the focused controls when the job revision changes.
@@ -498,7 +506,7 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
             {!limit && !flagged && (
               <p>
                 {task.sample === 'revoked-gmail'
-                  ? 'Email context is unavailable. No email decisions were verified.'
+                  ? 'Email decisions and commitments could not be verified.'
                   : 'Some requested work could not be verified.'}
               </p>
             )}
@@ -518,13 +526,7 @@ export function Detail({ task, runner }: { task: Task; runner: SampleRunner }) {
           {events.map((event) => (
             <li key={event.sequence} aria-current={event === events.at(-1) ? 'step' : undefined}>
               <span className="milestone">{event.sequence}</span>
-              {incomplete && (event.type === 'completed' || event.display_key === 'brief.verified')
-                ? 'Full result not verified'
-                : limit && event.revision === job.version && ['partial', 'failed'].includes(event.type)
-                  ? limit
-                  : task.remote && event.type === 'completed'
-                    ? 'Server reported completion'
-                    : Object.hasOwn(steps, event.display_key) ? steps[event.display_key] : event.display_key}
+              {stepLabel(event)}
               <time dateTime={event.timestamp_utc}>
                 {new Date(event.timestamp_utc).toLocaleTimeString()}
               </time>

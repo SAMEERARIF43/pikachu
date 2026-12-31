@@ -132,17 +132,40 @@ it('ignores old limits from superseded revisions and keeps agenda separate from 
   )
 })
 
-it.each(['unavailable ID', 'empty IDs', 'flagged', 'fabricated text'])(
+it('T11 never announces a complete brief for a partial snapshot', () => {
+  preview((task) => { task.job.state = 'partial' })
+  expect(screen.getByRole('region', { name: 'Work summary' })).toBeVisible()
+  expect(screen.queryByText(/Brief verified/)).toBeNull()
+  expect(screen.queryByText(/No gaps/)).toBeNull()
+})
+
+it('T11 reports a provider timeout before any evidence without inventing verified work', () => {
+  preview((task) => {
+    task.brief = null
+    task.meeting = null
+    task.sources.clear()
+    task.job.state = 'failed'
+    task.events = [{ ...task.events[0]!, type: 'failed', display_key: 'job.provider_timeout' }]
+  })
+  const report = screen.getByRole('region', { name: 'Work summary' })
+  expect(report).toHaveTextContent('No verified results available.')
+  expect(report).toHaveTextContent('Provider time limit reached')
+  expect(screen.queryByText(/Check local storage/)).toBeNull()
+})
+
+it.each(['unavailable ID', 'empty IDs', 'flagged', 'fabricated text', 'fabricated excerpt'])(
   'T12 withholds a seeded unsupported decision (%s) across detail and history', (reason) => {
     preview((task) => {
       const decision = task.brief!.last_decision!
-      decision.statement = 'Unverified price promise'
+      if (reason === 'fabricated text') decision.statement = 'Unverified price promise'
+      if (reason === 'fabricated excerpt') task.brief!.evidence[1]!.excerpt = 'Unverified price promise'
       if (reason === 'unavailable ID') decision.source_ids = ['foreign-id']
       if (reason === 'empty IDs') decision.source_ids = []
       if (reason === 'flagged') Object.assign(decision, { verified: false })
     })
     expect(screen.getByText(warning)).toBeVisible()
     expect(screen.queryByText('Unverified price promise')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Verified Evidence' })).toBeNull()
     expect(screen.queryByText('Brief verified')).toBeNull()
     expect(screen.queryByText('completed')).toBeNull()
     expect(screen.queryByLabelText('Message')).toBeNull()
@@ -158,11 +181,44 @@ it('T12 identifies an unsupported commitment rejected before sample persistence'
   render(<App runner={runner} />)
   fireEvent.click(button('Try sample'))
   const task = runner.tasks[0]!
-  task.result = structuredClone(task.result!)
-  task.result.commitments[0]!.source_ids = ['not-retrieved']
+  task.result!.commitments[0]!.source_ids = ['not-retrieved']
   act(() => vi.runAllTimers())
   expect(screen.getByText(warning)).toBeVisible()
   expect(task.job.state).toBe('failed')
   expect(sessionStorage.getItem('pebble.brief.' + task.job.job_id)).toBeNull()
   expect(task.marks.t_verified_completion).toBeUndefined()
+})
+
+it('T12 accepts a runtime Calendar match time while preserving verified mail evidence', () => {
+  preview((task) => {
+    task.brief!.evidence[0]!.timestamp_utc = '2026-12-31T18:48:01.001Z'
+  })
+  expect(screen.getByText('completed')).toBeVisible()
+  expect(screen.getByText(/Delivery moved from Friday/)).toBeVisible()
+  expect(screen.queryByText(warning)).toBeNull()
+})
+
+it('T12 keeps a pending sample output independent of the trusted decision', () => {
+  vi.useFakeTimers()
+  const runner = new SampleRunner()
+  render(<App runner={runner} />)
+  fireEvent.click(button('Try sample'))
+  runner.tasks[0]!.result!.last_decision!.statement = 'Unverified price promise'
+  act(() => vi.runAllTimers())
+  expect(screen.getByText(warning)).toBeVisible()
+  expect(screen.queryByText('Unverified price promise')).toBeNull()
+})
+
+it.each(['flagged', 'altered'])('T12 withholds %s Calendar-only evidence', (reason) => {
+  const runner = instant()
+  const task = runner.submit('revoked-gmail', 'local-only')
+  const calendar = task.brief!.evidence[0]!
+  if (reason === 'flagged') Object.assign(calendar, { flagged: true })
+  else calendar.excerpt = 'Unverified price promise'
+  vi.spyOn(runner, 'submit').mockReturnValue(task)
+  render(<App runner={runner} />)
+  fireEvent.click(button('Try sample'))
+  expect(screen.getByText(warning)).toBeVisible()
+  expect(screen.queryByRole('region', { name: 'Verified Evidence' })).toBeNull()
+  expect(screen.queryByText('Unverified price promise')).toBeNull()
 })

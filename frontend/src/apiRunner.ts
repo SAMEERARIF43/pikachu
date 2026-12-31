@@ -1,8 +1,8 @@
 import { reviewBrief } from './outcomes'
-import { liveCalendarId, verifyLiveBrief } from './liveBrief'
+import { liveCalendarId } from './liveBrief'
 import { Workspace } from './workspace'
 import type { Job, JobEvent } from '@pikachu/contracts'
-import { acceptEvent, parse, verifyBrief } from './contracts'
+import { acceptEvent, parse } from './contracts'
 import {
   ApiError,
   apiNotice,
@@ -625,14 +625,10 @@ export class ApiRunner extends SampleRunner {
     if (!brief) throw Error('Missing brief')
     const data = await this.client.artifact(brief, signal)
     if (signal.aborted || s.version !== t.job.version) return
-    let b
-    let allowed: Set<string>
-    if (t.remote?.live) {
-      b = reviewBrief(t, data, () => verifyLiveBrief(s, data, s.meeting_id).brief)
-      allowed = new Set(b.evidence.map((source) => source.source_id))
-    } else {
+    const retrieved = new Set<string>()
+    if (!t.remote?.live) {
       if (!t.meeting) throw Error('Missing meeting')
-      allowed = new Set([t.meeting.event_id])
+      retrieved.add(t.meeting.event_id)
       const retry = t.remote?.gmailRetry
       let mail = t.inputs.gmail === 'granted'
       if (t.sample === 'revoked-gmail' && s.state === 'completed' && retry?.version === s.version) {
@@ -647,10 +643,10 @@ export class ApiRunner extends SampleRunner {
       }
       if (mail)
         for (const m of t.inputs.messages)
-          if (m.sender === t.meeting.organizer) allowed.add(m.source_id)
-      if (signal.aborted || s.version !== t.job.version) return
-      b = reviewBrief(t, data, () => verifyBrief(s, data, allowed))
+          if (m.sender === t.meeting.organizer) retrieved.add(m.source_id)
     }
+    if (signal.aborted || s.version !== t.job.version) return
+    const { brief: b, allowed } = reviewBrief(t, data, retrieved, s)
     if (
       b.artifact_id !== brief.artifact_id ||
       b.meeting.event_id !== s.meeting_id ||

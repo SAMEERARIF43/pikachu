@@ -1,4 +1,3 @@
-import { limitReason, withheld } from './outcomes'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import {
@@ -49,6 +48,7 @@ import { Gallery } from './Gallery'
 import { readLibrary } from './importPet'
 import { readPrefs, useDesktop, type Preferences } from './desktop'
 import { Detail } from './Detail'
+import { limitReason, withheld } from './outcomes'
 import { SampleRunner, displayState, unverifiedCompletion, type Task } from './runner'
 import { titles, samples, steps, type Sample } from './samples'
 
@@ -81,8 +81,12 @@ function status(t: Task) {
   return t.job.state.replace('_', ' ')
 }
 function last(t: Task) {
-  if (withheld(t) || limitReason(t) || unverifiedCompletion(t)) return status(t)
+  if (t.remote?.stopFence || unverifiedCompletion(t)) return status(t)
+  if (withheld(t)) return 'Unsupported claim flagged'
+  const limit = limitReason(t)
+  if (limit) return limit
   const key = t.events.at(-1)?.display_key
+  if (t.job.state === 'partial' && key === 'brief.verified') return 'Full result not verified'
   if (key) return Object.hasOwn(steps, key) ? steps[key] : key
   return t.remote ? status(t) : 'Starting local sample'
 }
@@ -559,7 +563,12 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
           )}
         </aside>
         <main id="workspace" aria-label="Pebble workspace" ref={heading} tabIndex={-1}>
-          <AgentBar {...preview} focusStop={page === 'agent'} launcher={page === 'launcher'} review={page === 'agent' ? undefined : () => go('agent')} />
+          <AgentBar
+            {...preview}
+            focusStop={page === 'agent'}
+            launcher={page === 'launcher'}
+            review={page === 'agent' ? undefined : () => go('agent')}
+          />
           {page === 'agent' && <AgentPanel agent={preview.agent} run={preview.run} />}
           {page === 'launcher' && (
             <div className="launch-banner">

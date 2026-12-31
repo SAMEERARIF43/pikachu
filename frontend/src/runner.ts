@@ -63,17 +63,15 @@ function emit(task: Task, step: Step, revision = task.job.version) {
 }
 
 function verifyResult(task: Task) {
-  const result = structuredClone(task.result)
+  const result = task.result
   if (!result || task.meeting?.event_id !== result.meeting.event_id) throw Error('Unmatched meeting')
   const scope = { job_id: task.job.job_id, revision: task.job.version }
   Object.assign(result, scope, { artifact_id: scope.job_id + '-' + scope.revision })
   if (result.draft) Object.assign(result.draft, scope)
-  const check = (data: unknown) =>
-    reviewBrief(task, data, () => verifyBrief(task.job, data, task.sources))
-  const stored = JSON.stringify(check(result))
+  const stored = JSON.stringify(reviewBrief(task, result).brief)
   const key = 'pebble.brief.' + scope.job_id
   sessionStorage.setItem(key, stored)
-  task.brief = check(JSON.parse(sessionStorage.getItem(key)!))
+  task.brief = reviewBrief(task, JSON.parse(sessionStorage.getItem(key)!)).brief
 }
 
 export function unverifiedCompletion(t: Task) {
@@ -135,7 +133,8 @@ export class SampleRunner {
       meeting: null,
       brief: null,
       sources: new Set(),
-      result: inputs.expected.brief,
+      // Keep the pending output independent of its reference evidence.
+      result: structuredClone(inputs.expected.brief),
       plan: [...inputs.expected.events],
       discarded: false,
     }
@@ -327,7 +326,7 @@ export class SampleRunner {
     task.brief = null
     task.marks = { t_submit: performance.now() }
     if (!only) task.inputs = samples.standard
-    task.result = only ? calendarOnly(task.inputs, only) : samples.standard.expected.brief
+    task.result = only ? calendarOnly(task.inputs, only) : structuredClone(samples.standard.expected.brief)
     task.plan = samples.standard.expected.events
       .filter((event) => !only || event.step !== 'gmail')
       .map((event) => {
