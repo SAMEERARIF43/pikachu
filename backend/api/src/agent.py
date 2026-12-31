@@ -1,6 +1,3 @@
-Failed to create stream fd: Operation not permitted
-Failed to create stream fd: Operation not permitted
-Failed to create stream fd: Operation not permitted
 """Authenticated Northwind approval simulation. No provider, worker or tool dispatch."""
 
 from datetime import datetime, timedelta

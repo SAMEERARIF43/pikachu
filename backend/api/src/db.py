@@ -1,6 +1,3 @@
-Failed to create stream fd: Operation not permitted
-Failed to create stream fd: Operation not permitted
-Failed to create stream fd: Operation not permitted
 """File-backed SQLite in WAL mode. Keep dialect-specific locking here."""
 
 import os

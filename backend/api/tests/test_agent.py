@@ -1,6 +1,3 @@
-Failed to create stream fd: Operation not permitted
-Failed to create stream fd: Operation not permitted
-Failed to create stream fd: Operation not permitted
 """Phase 5 simulation over real loopback HTTP and temporary WAL files."""
 
 import json

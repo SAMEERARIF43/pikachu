@@ -1,6 +1,3 @@
-Failed to create stream fd: Operation not permitted
-Failed to create stream fd: Operation not permitted
-Failed to create stream fd: Operation not permitted
 # Pebble team checklist · Days 8–30
 
 Use this checklist to close Stage A and decide whether to invite the Stage B private beta cohort. The [PRD](docs/PRD.md) is the source of truth. Sections 23–25 define the measurements, release blockers and pilot protocol.

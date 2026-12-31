@@ -1,6 +1,3 @@
-Failed to create stream fd: Operation not permitted
-Failed to create stream fd: Operation not permitted
-Failed to create stream fd: Operation not permitted
 # Developer B · Signed Northwind preview and recovery
 Agent: @Codex  ·  Date: 2026-12-31 PKT
 

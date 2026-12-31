@@ -1,6 +1,3 @@
-Failed to create stream fd: Operation not permitted
-Failed to create stream fd: Operation not permitted
-Failed to create stream fd: Operation not permitted
 """Server-only approval issuance. A verified record never grants dispatch authority."""
 
 import hashlib

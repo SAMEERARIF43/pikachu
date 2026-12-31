@@ -1,6 +1,3 @@
-Failed to create stream fd: Operation not permitted
-Failed to create stream fd: Operation not permitted
-Failed to create stream fd: Operation not permitted
 """FastAPI factory for loopback synthetic sessions. No worker in the API process."""
 
 import asyncio
