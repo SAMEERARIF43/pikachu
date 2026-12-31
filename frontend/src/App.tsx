@@ -243,6 +243,19 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
     select(tab)
     go('activity')
   }
+  async function deleteHistoryJob(task: Task) {
+    const status = historyStatus.current
+    announce('')
+    await runner.deleteJob(task)
+    // The user may have changed tabs, workspaces or pages during a slow DELETE.
+    if (!status || status !== historyStatus.current) return
+    announce(!remote
+      ? 'Local preview job removed.'
+      : remote.recoveryBlocked
+        ? 'Workspace deletion confirmed. Local cached progress could not be cleared.'
+        : 'Job deleted.')
+    status.focus()
+  }
   function launcher() {
     if (page !== 'launcher') {
       remember(page)
@@ -762,13 +775,15 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
               <h1>Activity</h1>
               <div className="filters">
                 {tabs.map((t) => (
-                  <button key={t} aria-pressed={tab === t} onClick={() => select(t)}>
+                  <button key={t} aria-pressed={tab === t} onClick={() => activity(t)}>
                     {t}
                   </button>
                 ))}
               </div>
               <h2>{tab}</h2>
-              <p ref={historyStatus} role="status" aria-live="polite" tabIndex={-1}>{message}</p>
+              <p key={config.scope + tab} ref={historyStatus} role="status" aria-live="polite" tabIndex={-1}>
+                {message}
+              </p>
               {all
                 .filter((t) => group(t) === tab)
                 .map((task) => (
@@ -804,14 +819,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
                       <HistoryActions
                         task={task}
                         runner={runner}
-                        removed={() => {
-                          announce(!remote
-                            ? 'Local preview job removed.'
-                            : remote.recoveryBlocked
-                              ? 'Workspace deletion confirmed. Local cached progress could not be cleared.'
-                              : 'Job deleted.')
-                          historyStatus.current?.focus()
-                        }}
+                        onDelete={() => deleteHistoryJob(task)}
                       />
                     )}
                   </Fragment>

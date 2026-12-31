@@ -142,7 +142,7 @@ function HistoryControls({ scope, choices, deletion, onDelete, disabled, activit
               <p>Calendar events, Gmail messages, and upstream OAuth grants stay in your Google account.</p>
               <p>
                 Pebble only reads Google data when connected and never changes or deletes it.
-                Manage upstream revocation in Google Account settings.
+                Revoke access in Google Account settings.
               </p>
             </>
           )}
@@ -173,11 +173,11 @@ function HistoryControls({ scope, choices, deletion, onDelete, disabled, activit
 export function HistoryActions({
   task,
   runner,
-  removed,
+  onDelete,
 }: {
   task: Task
   runner: SampleRunner
-  removed: () => void
+  onDelete: () => Promise<void>
 }) {
   const { version, state, last_sequence } = task.job
   const summary = 'Job ID, status, revision, last sequence and calendar-only flag'
@@ -204,8 +204,7 @@ export function HistoryActions({
             task.remote?.pending || task.remote?.stopFence) {
           throw Error('Review the updated job first')
         }
-        await runner.deleteJob(task)
-        removed()
+        await onDelete()
       }}
     />
   )
@@ -247,7 +246,7 @@ export function ActivityHistoryActions({ history, disabled, onDelete }: {
       activity
       scope="Workspace API · Daily activity"
       choices={choices}
-      deletion="Permanently delete all activity intervals and daily recaps in this Pebble workspace. Jobs and briefs are unchanged."
+      deletion="Permanently delete all activity intervals and daily recaps in this Pebble workspace. Tracking and project labels will turn off. Privacy Pause stays unchanged. Jobs and briefs are kept."
       disabled={disabled}
       onDelete={onDelete}
     />

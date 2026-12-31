@@ -48,8 +48,36 @@ it('checks the built History previews at narrow and desktop widths in Chrome', a
       await click('Delete job')
       await sizes('job deletion')
       await click('Cancel')
+      const win = frame.contentWindow
+      win.fetch = async url => {
+        const path = new URL(url).pathname
+        if(path.endsWith('/jobs')) return win.Response.json({items:[], next_offset:null})
+        if(path.endsWith('/voice')) return win.Response.json({state:'off',available:true})
+        if(path.endsWith('/activity')) return win.Response.json({enabled:false,labels:false,
+          paused:false,generation:null,kill_switch:false,preserves_pause_on_delete:true})
+        if(path.endsWith('/intervals') || path.endsWith('/recaps')) return win.Response.json([])
+        return new win.Response(null,{status:404})
+      }
+      await click('Open settings')
+      const mode = doc.querySelector('.runner-settings select')
+      mode.value = 'api'
+      mode.dispatchEvent(new win.Event('change', { bubbles:true }))
+      await sleep(100)
+      const token = doc.querySelector('.runner-settings input[type=password]')
+      Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype,'value').set.call(token,'fixture')
+      token.dispatchEvent(new win.Event('input', {bubbles:true}))
+      doc.querySelector('.runner-settings input[type=checkbox]').click()
+      await click('Save runner')
+      await sleep(400)
+      await click('Daily activity')
+      await click('Export activity JSON')
+      await sizes('activity export')
+      await click('Cancel')
+      await click('Delete activity history')
+      await sizes('activity deletion')
+      await click('Cancel')
       if(frame.contentWindow.errors) throw Error('console or page errors ' + frame.contentWindow.errors)
-      result.textContent = 'PASS History previews at 15 widths with zero errors'
+      result.textContent = 'PASS job and daily previews at 15 widths with zero errors'
     }
     frame.onload = () => exercise().catch(e => result.textContent = e.message)
     </script>`
@@ -74,7 +102,7 @@ it('checks the built History previews at narrow and desktop widths in Chrome', a
       '--virtual-time-budget=17000', '--dump-dom', 'http://127.0.0.1:' + address.port + '/test',
     ], { timeout: 15000 })
     const result = stdout.match(/<output>([^<]*)<\/output>/)?.[1]
-    expect(result).toBe('PASS History previews at 15 widths with zero errors')
+    expect(result).toBe('PASS job and daily previews at 15 widths with zero errors')
     console.log(result)
   } finally {
     server.close()

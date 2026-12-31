@@ -270,7 +270,12 @@ export function ActivityPanel({
         setProject('')
         setHistory({ intervals: [], recaps: [], summaries: [] })
         setSettings(undefined)
-        setSettings(await api.controls())
+        try {
+          setSettings(await api.controls())
+        } catch {
+          // The 204 confirmed erasure even if the subsequent settings read failed.
+          setError('Capture suspended. Could not refresh tracking settings. Refresh to retry.')
+        }
       } else {
         // Revocation must reach the API even if native suspension stalls or fails.
         let next: Controls
@@ -308,7 +313,9 @@ export function ActivityPanel({
       setError(
         pause
           ? 'Capture suspended. Pause pending confirmation.'
-          : 'Capture suspended. Change unconfirmed. Refresh and retry.',
+          : change === 'delete'
+            ? 'Capture suspended. Activity deletion unconfirmed. Refresh to check before retrying.'
+            : 'Capture suspended. Change unconfirmed. Refresh and retry.',
       )
     } finally {
       if (locked.current === op) {
