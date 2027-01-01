@@ -174,10 +174,11 @@ def create_app(
 
     @app.middleware("http")
     async def authenticate(request: Request, call_next):
+        request.state.received_at = time.monotonic()
         request.state.request_id = uid()
         marker = request_id.set(request.state.request_id)
         timeout = bound("PEBBLE_API_TIMEOUT_SECONDS")
-        deadline_marker = request_deadline.set(time.monotonic() + timeout)
+        deadline_marker = request_deadline.set(request.state.received_at + timeout)
         try:
             scheme, _, token = request.headers.get("authorization", "").partition(" ")
             owner = accounts.get(token) if scheme.lower() == "bearer" and token else None

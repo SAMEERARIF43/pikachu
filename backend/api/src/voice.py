@@ -14,7 +14,7 @@ from .audit import audit, request_deadline
 from .db import Tracking, uid
 from .ledger import submit
 from .limits import blocked, require_enabled
-from .protocol import Problem, Submit
+from .protocol import Owner, Problem, Submit
 
 
 class Microphone(Protocol):
@@ -78,6 +78,7 @@ class Voice:
         self.factory = factory
         self.lock = Lock()
         self.owner = None
+        self.stopped_at: dict[Owner, float] = {}
         self.thread = None
         self.cancel = Event()
         self.audio = bytearray()
@@ -90,11 +91,14 @@ class Voice:
             state = self.state if owner == self.owner else "off"
             return {"state": state, "available": self.factory is not None}
 
-    def enable(self, owner):
+    def enable(self, owner, received_at):
         # A mute can arrive while the initial privacy check waits on SQLite.
         # Register startup first so stop() can cancel it before any device opens.
         require_enabled()
         with self.lock:
+            # An authenticated enable may still be queued for a worker when mute wins.
+            if owner in self.stopped_at and received_at <= self.stopped_at[owner]:
+                raise Problem(409, "Voice request superseded.", "Enable voice again to resume.")
             if self.starting or self.adapters or (self.thread and self.thread.is_alive()):
                 if self.owner == owner and not self.cancel.is_set() and not self.starting:
                     return
@@ -156,14 +160,15 @@ class Voice:
 
     def stop(self, owner, state):
         with self.lock:
+            # Record even when this owner has no open device yet. Owners come
+            # from the fixed session map, never from client-supplied identifiers.
+            self.stopped_at[owner] = time.monotonic()
             if owner != self.owner:
                 return
             self.close_locked(state)
             audit("voice.stop", owner=owner, outcome=self.state)
 
     def privacy_changed(self, owner):
-        if self.owner != owner or self.cancel.is_set():
-            return
         with self.db.read() as session:
             row = session.get(Tracking, (owner.user_id, owner.workspace_id))
             if row and row.paused:
@@ -278,7 +283,7 @@ def voice_routes(app, db, limit, factory):
 
     @router.post("/enable")
     def enable_voice(request: Request):
-        voice.enable(request.state.owner)
+        voice.enable(request.state.owner, request.state.received_at)
         return voice.status(request.state.owner)
 
     @router.post("/mute")
