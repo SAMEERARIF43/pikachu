@@ -13,7 +13,7 @@ from .db import DailySpend, JobSpend, ProviderLease, Usage, uid
 from .protocol import Problem
 
 DEFAULTS = {
-    "PEBBLE_ACTIVITY_RETENTION_DAYS": (30, 0, 3650),
+    "PEBBLE_ACTIVITY_RETENTION_DAYS": (0, 0, 3650),
     "PEBBLE_RUNNING_LIMIT": (2, 1, 20),
     "PEBBLE_UNFINISHED_LIMIT": (20, 1, 500),
     "PEBBLE_DAILY_JOB_LIMIT": (100, 1, 5000),

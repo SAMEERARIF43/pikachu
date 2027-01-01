@@ -453,9 +453,9 @@ def test_invalid_retention_values_are_rejected(monkeypatch):
         monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", bad)
         with pytest.raises(RuntimeError, match="Invalid PEBBLE_ACTIVITY_RETENTION_DAYS"):
             limits.bound("PEBBLE_ACTIVITY_RETENTION_DAYS")
-    # Unset or 0 is valid; default is 30 days.
+    # Unset or 0 disables automatic expiry.
     monkeypatch.delenv("PEBBLE_ACTIVITY_RETENTION_DAYS", raising=False)
-    assert limits.bound("PEBBLE_ACTIVITY_RETENTION_DAYS") == 30
+    assert limits.bound("PEBBLE_ACTIVITY_RETENTION_DAYS") == 0
     monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "0")
     assert limits.bound("PEBBLE_ACTIVITY_RETENTION_DAYS") == 0
     monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "3650")
