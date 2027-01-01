@@ -117,10 +117,11 @@ export class ActivityClient extends Client {
   }
   async sample(generation: string, cancel: AbortSignal) {
     const signal = AbortSignal.any([cancel, AbortSignal.timeout(4000)])
+    const permitted = (state: Controls) =>
+      !state.blocked && state.enabled && !state.paused && state.generation === generation
     const current = await this.controls(undefined, undefined, signal)
     signal.throwIfAborted()
-    if (current.blocked || !current.enabled || current.paused || current.generation !== generation)
-      return { blocked: true, state: current }
+    if (!permitted(current)) return { blocked: true, state: current }
     const observation = await invoke<Observation | null>('watch_sample', { generation })
     signal.throwIfAborted()
     if (observation === null) return
@@ -140,6 +141,12 @@ export class ActivityClient extends Client {
       )
     )
       throw Error('Unsafe observation')
+    // Another client may pause or revoke consent during native sampling.
+    // Recheck only completed minutes. The API still fences the write by generation.
+    const latest = await this.controls(undefined, undefined, signal)
+    signal.throwIfAborted()
+    if (!permitted(latest) || latest.labels !== current.labels)
+      return { blocked: true, state: latest }
     const response = await this.request('activity/intervals', signal, {
       generation,
       start,
@@ -163,8 +170,7 @@ export class ActivityClient extends Client {
     // Polling stays suspended during reconciliation. Never retry an uncertain write.
     const state = await this.controls(undefined, undefined, signal)
     signal.throwIfAborted()
-    if (!state.blocked && state.enabled && !state.paused &&
-        state.generation === generation && state.labels === current.labels) {
+    if (permitted(state) && state.labels === current.labels) {
       const rows = await (await this.request('activity/intervals', signal)).json()
       signal.throwIfAborted()
       const expected = current.labels && !afk ? label : null
