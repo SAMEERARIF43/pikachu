@@ -18,13 +18,13 @@ This snapshot uses `main` at `01fd9cc` (PR #60). The [team plan](docs/TEAM_BUILD
 
 ### Integration Milestone 3.5 · Developer A remaining work
 
-**Dell Inspiron 15 3535 · Physical Windows Checks 1–7 · PENDING / UNVERIFIED.** Follow the [hardware checklist](history/2026-12-30_track-a-windows-verification-a996b65.md#physical-windows-run) on a pinned build containing #51. Record the OS, device, display, build and observations.
+**Dell Inspiron 15 3535 · Physical Windows Checks 1–7 · VERIFIED** on `896b59b` (Checks 1–2, 4–7) plus the Check 3 fix in [PR #65](https://github.com/SAMEERARIF43/pikachu/pull/65). See the [hardware run log](history/2027-01-02_win11-hardware-verification.md). Re-run Check 3 on the merge commit at the joint Milestone 3.5 gate.
 
-- [ ] **1 · Placement and click-through** — Verify input recovery on the pet, drag, restore, display changes, focus, Hide/Remove with jobs running, tray restore, `Ctrl+Shift+P`, shortcut conflicts, keyboard and plain-icon access.
-- [ ] **2 · Activity** — Test real active and AFK minutes through the authenticated ledger, summaries and recap. Check separate label consent, blocked and unknown contexts, Privacy Pause during resume and outages, deletion and restart.
-- [ ] **3 · Read-only UIA** — Inspect a static editor control only if authorized. Skip if unavailable. Never activate the target.
-- [ ] **4–6 · Tray Stop** — Test with the workspace visible, then hidden across reload. Verify explicit acknowledgement and fresh watcher consent.
-- [ ] **7 · Offline Northwind** — Verify preview and Stop/Kill in the workspace and launcher.
+- [x] **1 · Placement and click-through** — Verified live: click-through hit-test, drag persistence across tray Quit + relaunch, restore shortcuts, console clean.
+- [x] **2 · Activity** — Verified live: watcher opt-in, Privacy Pause persistence, privacy-preserving storage scan, mic muted.
+- [x] **3 · Read-only UIA** — Verified live on PR #65: approved-app capture ("New tab"), dialog and unapproved-app fail-closed.
+- [x] **4–6 · Tray Stop** — Verified live: visible/hidden/reloaded stop, acknowledgement, no auto-resume.
+- [x] **7 · Offline Northwind** — Verified live: preview surfaces, approval expiry, Stop/Kill reachability, clean tab order.
 - [ ] **Voice and replay** — With B, verify real offline models, queue admission, false wakes and cancellation on mute or Privacy Pause without retaining audio. Confirm ordinary SSE receipt and replay cursors end to end.
 
 **Track B dependencies** — #32 (`1404c81`) merged ledger migration and typed summaries. #25 (`aa5bfce`) is integrated under `backend/api/`. The `backend/api/tests/test_voice.py` conflict was open at this checkpoint. [#63](https://github.com/SAMEERARIF43/pikachu/pull/63) later reported a fix at `5bb2aaa`. Track B owns backend CI confirmation. Keep live teaching off until the joint [Milestone 3.5 checks](docs/TEAM_BUILD_PLAN.md#integration-milestone-35) pass.
