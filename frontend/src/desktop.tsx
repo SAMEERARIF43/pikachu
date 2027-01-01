@@ -159,7 +159,7 @@ export function FloatingPet() {
   return (
     <div className="pet-surface" ref={surface}>
       <button
-        className={'floating' + (prefs.reduced ? ' reduced' : '')}
+        className={'floating' + (prefs.reduced || prefs.plain ? ' reduced' : '')}
         aria-label={'Open ' + prefs.name}
         title={poseLabel[pose] + ' · Click to open or drag to move'}
         onKeyDown={(e) => {

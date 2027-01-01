@@ -103,7 +103,7 @@ const accents: Record<Pose, string> = {
 
 export function PlainPet({ pose }: { pose: Pose }) {
   const Icon = pose === 'neutral' ? Sprout : badges[pose]
-  return <Icon className="plain" style={{ background: accents[pose] }} data-state={states[pose]} />
+  return <Icon className="plain" aria-hidden="true" focusable="false" style={{ background: accents[pose] }} data-state={states[pose]} />
 }
 
 interface Appearance {

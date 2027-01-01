@@ -44,6 +44,16 @@ No joint gate below is signed off by the desktop-only changes.
 - [ ] **Both** name one editor for each cross-track change, including root manifests and lockfiles. Ask the owning track to change its files. Track B consumes the [Northwind fixtures](fixtures/northwind/) read-only and requests additions from Track A.
 - [ ] **Track A** document the distribution decision in the release notes. Ship directly to Apple silicon Macs via a signed, notarized DMG. The transparent Tauri window uses a macOS private API, so the Mac App Store is outside this beta.
 
+## Phase 5 readiness · Developer B
+
+[Verification record](history/2026-12-31_track-b-phase5-preview.md) for the Northwind simulation on the review branch. **Live execution stays disabled.**
+
+- [x] Verify the existing [Developer B capability sign-off](https://github.com/SAMEERARIF43/pikachu/pull/49#issuecomment-8231016287) and the [Windows Bash startup test](https://github.com/SAMEERARIF43/pikachu/actions/runs/52815834420/job/163488886941).
+- [x] Verify M1 signatures against shared vectors, changed proposals and decision failures.
+- [x] Verify M4 WAL migration, atomic decisions, Stop races, restart and authenticated ordered step replay.
+- [ ] Obtain Developer A's independent sign-off and all seven physical Windows results.
+- [ ] Complete desktop and backend integration, independent operator checks, PR review, CI and explicit team authorization.
+
 ## Pre-beta Day 1 operations
 
 Start these items in parallel with synthetic development. Resolve access, privacy and provider requirements before processing real account data.

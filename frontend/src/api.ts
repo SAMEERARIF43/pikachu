@@ -174,15 +174,29 @@ export class Client {
     return (await this.request('artifacts/' + encodeURIComponent(ref.artifact_id), signal)).json()
   }
   async *events(id: string, cursor: number, signal: AbortSignal): AsyncGenerator<JobEvent> {
-    const r = await this.request('jobs/' + id + '/events', signal, undefined, cursor)
-    if (!r.body) throw Error('No stream')
+    yield* this.frames(id, 'events', cursor, signal, (data) => parse('JobEvent', JSON.parse(data)))
+  }
+  protected async *frames<T extends { job_id: string; sequence: number }>(
+    id: string, feed: 'events' | 'steps', cursor: number, signal: AbortSignal,
+    decode: (data: string) => T,
+  ): AsyncGenerator<T> {
+    const r = await this.request('jobs/' + id + '/' + feed, signal, undefined, cursor)
+    if (!r.body || (feed === 'steps' && r.status !== 200)) throw Error('No stream')
     const reader = r.body.getReader()
-    const decoder = new TextDecoder()
+    const decoder = new TextDecoder('utf-8', { fatal: feed === 'steps' })
     let buffer = ''
+    let stepBytes = 0
     try {
       while (!signal.aborted) {
         const { value, done } = await reader.read()
-        if (done) return
+        if (done) {
+          if (feed === 'steps' && (buffer + decoder.decode()).trim()) throw Error('Truncated step')
+          return
+        }
+        if (feed === 'steps') {
+          stepBytes += value.byteLength
+          if (stepBytes > 65536) throw Error('Oversized step replay')
+        }
         buffer += decoder.decode(value, { stream: true })
         const frames = buffer.split(/\r?\n\r?\n/)
         buffer = frames.pop()!
@@ -195,7 +209,7 @@ export class Client {
             .map((l) => l.slice(5))
             .join('\n')
           if (!data) continue
-          const event = parse('JobEvent', JSON.parse(data))
+          const event = decode(data)
           const sequence = lines
             .find((l) => l.startsWith('id:'))
             ?.slice(3)

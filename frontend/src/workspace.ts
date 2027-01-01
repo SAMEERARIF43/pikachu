@@ -1,5 +1,6 @@
 import { parse } from './contracts'
-import { Client, origin, type Connection } from './api'
+import { origin, type Connection } from './api'
+import { SimulationClient } from './simulationClient'
 
 export const scopes = {
   calendar: 'https://www.googleapis.com/auth/calendar.events.readonly',
@@ -51,7 +52,7 @@ function memory(item: Memory) {
 
 // Provisional Sprint 4 wire shapes. PKCE verifier, callback and state binding
 // belong to the authenticated API, never to a local URL handler or the webview.
-export class Workspace extends Client {
+export class Workspace extends SimulationClient {
   readonly base: string
   private deleted = new Set<string>()
   private readonly key: string

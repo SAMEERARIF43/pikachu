@@ -1,15 +1,28 @@
 """Job mutations, command deduplication and the ordered event log."""
 
 import hashlib
+import re
 import time
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from .audit import queue_job_event
 from .contracts import InvalidOutput, validate
-from .db import Applied, Artifact, Dispatch, DraftEdit, Event, Grant, Job, LiveJob, uid
+from .db import (
+    AgentStep,
+    Applied,
+    Approval,
+    Artifact,
+    Dispatch,
+    DraftEdit,
+    Event,
+    Grant,
+    Job,
+    LiveJob,
+    uid,
+)
 from .limits import job_deadline, require_enabled, spend
 from .northwind import candidates
 from .protocol import Command, Input, Owner, Problem, Submit, conflict, unavailable
@@ -50,6 +63,13 @@ def live_controls(job):
     }.get(job.state, [])
 
 
+def controls(job, live):
+    if job.agent_preview:
+        # A Stop racing the terminal simulation still records a durable fence.
+        return ["stop"] if job.state in ("needs_input", "completed") else []
+    return live_controls(job) if live else CONTROLS.get(job.state, [])
+
+
 def snapshot(session: Session, job: Job):
     refs = [
         {
@@ -65,11 +85,11 @@ def snapshot(session: Session, job: Job):
         )
     ]
     live = session.get(LiveJob, job.id)
-    choices = candidates(job) if job.state == "needs_input" else []
+    choices = candidates(job) if job.state == "needs_input" and not job.agent_preview else []
     return {
         **job.receipt(),
         "scenario": job.scenario,
-        "allowed_controls": live_controls(job) if live else CONTROLS.get(job.state, []),
+        "allowed_controls": controls(job, live),
         "meeting_id": job.meeting_id,
         "choices": choices,
         "artifacts": refs,
@@ -106,7 +126,14 @@ def get_artifact(session: Session, owner: Owner, artifact_id: str):
 
 
 def emit(
-    session: Session, job: Job, kind: str, step: str, key: str, artifact_id: str | None = None
+    session: Session,
+    job: Job,
+    kind: str,
+    step: str,
+    key: str,
+    artifact_id: str | None = None,
+    *,
+    agent_type: str | None = None,
 ):
     job.last_sequence += 1
     payload = {
@@ -123,6 +150,21 @@ def emit(
     job.receipt()
     validate("JobEvent", payload)
     session.add(Event(job_id=job.id, sequence=job.last_sequence, payload=payload))
+    if job.agent_preview:
+        frame = {
+            **{
+                k: payload[k]
+                for k in ("job_id", "revision", "sequence", "timestamp_utc", "display_key")
+            },
+            "step_id": step,
+            "type": agent_type,
+            "surface": {"tier": "structured_tool"},
+            "untrusted_sources": [] if step == "control" else ["email"],
+        }
+        if agent_type == "blocked":
+            frame["reason"] = "permission_denied"
+        validate("AgentStepEvent", frame)
+        session.add(AgentStep(job_id=job.id, sequence=job.last_sequence, payload=frame))
     queue_job_event(session, job, kind, artifact_id)
     return payload
 
@@ -205,7 +247,10 @@ def apply(session: Session, job: Job, body: Command, limit: int):
         return validate("Job", previous.receipt)
     action = body.command
     live = session.get(LiveJob, job.id)
-    controls = live_controls(job) if live else CONTROLS.get(job.state, [])
+    if body.command_key.startswith("agent-stop:"):
+        match = re.fullmatch(r"agent-stop:([1-9][0-9]{0,15})", body.command_key)
+        if action != "stop" or not match or int(match[1]) > 2**53 - 1:
+            raise Problem(422, "Invalid Stop key.", "Use the original positive command number.")
     if action not in ("stop", "pause"):
         require_enabled(live is not None)
         if job_deadline(job) <= time.time():
@@ -213,9 +258,9 @@ def apply(session: Session, job: Job, body: Command, limit: int):
                 409, "Job deadline has passed.", "Start a new job.", reason="job_deadline"
             )
     calendar_only = bool(live and job.state == "partial" and action == "calendar_only")
-    if body.expected_version != job.version or not (calendar_only or action in controls):
+    if body.expected_version != job.version or not (calendar_only or action in controls(job, live)):
         raise conflict()
-    if job.state not in ACTIVE:
+    if job.state not in ACTIVE and action != "stop":
         check_capacity(session, job.user_id, limit)
 
     pending = session.get(Dispatch, job.id)
@@ -263,13 +308,19 @@ def apply(session: Session, job: Job, body: Command, limit: int):
             raise Problem(422, "Unknown redirect target.", "Select northwind or alpine.")
         redirect(session, job, body.meeting_id)
     elif action == "stop":
+        if job.agent_preview:
+            session.execute(
+                update(Approval)
+                .where(Approval.job_id == job.id, Approval.revoked_at.is_(None))
+                .values(revoked_at=utc())
+            )
         job.version += 1
         job.state = "stopping"
-        emit(session, job, "stopping", "control", "job.stopping")
+        emit(session, job, "stopping", "control", "job.stopping", agent_type="proposed")
         if pending:
             session.delete(pending)
         job.state = "stopped"
-        emit(session, job, "stopped", "control", "job.stopped")
+        emit(session, job, "stopped", "control", "job.stopped", agent_type="stopped")
     elif action == "retry":
         job.version += 1
         job.state = "queued"

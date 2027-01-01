@@ -6,7 +6,15 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from sqlalchemy import JSON, ForeignKey, UniqueConstraint, create_engine, event, select
+from sqlalchemy import (
+    JSON,
+    CheckConstraint,
+    ForeignKey,
+    UniqueConstraint,
+    create_engine,
+    event,
+    select,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from .audit import audit, request_deadline
@@ -45,6 +53,11 @@ class Job(Base):
     last_sequence: Mapped[int] = mapped_column(default=0)
     created: Mapped[float] = mapped_column(default=time.time)
     matched_at: Mapped[str | None]
+
+    @property
+    def agent_preview(self) -> bool:
+        # Normal submission fingerprints are SHA-256 hex strings.
+        return self.fingerprint.startswith("agent-preview:")
 
     def receipt(self):
         return validate(
@@ -96,6 +109,42 @@ class Applied(Base):
     receipt: Mapped[dict] = mapped_column(JSON)
 
 
+class Approval(Base):
+    """One immutable signed Northwind proposal per job revision."""
+
+    __tablename__ = "agent_approvals"
+    __table_args__ = (
+        UniqueConstraint("job_id", "revision"),
+        CheckConstraint(
+            "(decision IS NULL AND consumed_at IS NULL AND simulation_id IS NULL) OR "
+            "(decision IS NOT NULL AND consumed_at IS NOT NULL AND "
+            "((decision = 'approve' AND simulation_id IS NOT NULL) OR "
+            "(decision = 'reject' AND simulation_id IS NULL)))"
+        ),
+    )
+    id: Mapped[str] = mapped_column(primary_key=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"))
+    revision: Mapped[int]
+    proposal_id: Mapped[str] = mapped_column(unique=True)
+    key_id: Mapped[str]
+    issued_at: Mapped[str]
+    record: Mapped[str]
+    decision: Mapped[str | None]
+    consumed_at: Mapped[str | None]
+    revoked_at: Mapped[str | None]
+    # Unique inert intent. Never a worker Dispatch or an external write.
+    simulation_id: Mapped[str | None] = mapped_column(unique=True)
+
+
+class AgentStep(Base):
+    """Full step envelope at the corresponding legacy job event position."""
+
+    __tablename__ = "agent_steps"
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True)
+    sequence: Mapped[int] = mapped_column(primary_key=True)
+    payload: Mapped[dict] = mapped_column(JSON)
+
+
 class Database:
     def __init__(self, url: str | None = None):
         default = "sqlite:///" + str(DEFAULT_LEDGER)
@@ -111,7 +160,10 @@ class Database:
                 conn.execute("PRAGMA busy_timeout=5000")
                 conn.execute("PRAGMA foreign_keys=ON")
                 conn.execute("PRAGMA secure_delete=ON")
-                conn.execute("PRAGMA journal_mode=WAL")
+                mode = conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+                if mode != "wal":
+                    raise RuntimeError("SQLite WAL unavailable")
+                conn.execute("PRAGMA synchronous=FULL")
 
             @event.listens_for(self.engine, "begin")
             def begin(conn):

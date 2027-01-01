@@ -1,20 +1,31 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { useTrayStop } from './trayStop'
 import { CircleStop, ShieldCheck } from 'lucide-react'
 import type { ApprovalDecision, ApprovalRequest, Job } from './contracts'
 import { AgentDemo, canDecide, type Run } from './agent'
+import type { ApiRunner } from './apiRunner'
+import { Simulation } from './simulation'
+import { pageSize } from './simulationClient'
+
+const offline = () => 0
+const noSubscription = () => () => {}
 
 // Keep the listener mounted across navigation, including the compact launcher.
-export function useAgent(onTray: () => void) {
+export function useAgent(onTray: () => void, remote?: ApiRunner | null, scope = '') {
   const [agent] = useState(() => new AgentDemo(undefined, isTauri()))
-  const run = useSyncExternalStore(agent.subscribe, agent.snapshot)
+  const local = useSyncExternalStore(agent.subscribe, agent.snapshot)
+  const simulation = useMemo(() => remote ? new Simulation(remote, agent, scope) : undefined,
+    [agent, remote, scope])
+  useSyncExternalStore(simulation?.subscribe ?? noSubscription, simulation?.snapshot ?? offline)
+  useEffect(() => simulation?.attach(), [simulation])
+  const run = simulation?.enabled ? simulation.run : local
   const tray = useTrayStop(agent, onTray)
   useEffect(() => {
     window.addEventListener('online', agent.retry)
     return () => window.removeEventListener('online', agent.retry)
   }, [agent])
-  return { agent, run, ...tray }
+  return { agent, run, ...tray, ...(simulation && { simulation }) }
 }
 
 type PreviewProps = {
@@ -86,17 +97,25 @@ export function ApprovalPreview({ request, job, busy, decide }: PreviewProps) {
 
 export function AgentBar({
   agent,
+  simulation,
   run,
   notice,
   action,
   launcher,
+  focusStop,
   review,
 }: ReturnType<typeof useAgent> & {
   launcher: boolean
+  focusStop?: boolean
   review?: (() => void) | undefined
 }) {
-  const active = run && ['running', 'needs_input', 'stopping'].includes(run.job.state)
-  if (!active && !notice) return null
+  const api = simulation?.enabled ? simulation : undefined
+  const active = api ? api.active : run && ['running', 'needs_input', 'stopping'].includes(run.job.state)
+  const controller = api ?? agent
+  const pending = run?.pending || api?.pendingCreationStop
+  const retry = run?.retry || api?.canRecoverCreation
+  const receipt = review && api && run?.job.state === 'stopped' && api.notice
+  if (!active && !notice && !receipt) return null
   return (
     <div className="agent-bar">
       {notice && (
@@ -105,19 +124,26 @@ export function AgentBar({
           {action && <button onClick={action.run}>{action.label}</button>}
         </div>
       )}
+      {receipt && (
+        <div className="row">
+          <span role="status" aria-live="polite">{receipt}</span>
+          <button onClick={review}>Review agent</button>
+        </div>
+      )}
       {active && (
         <div className="row">
-          {review ? <button onClick={review}>Review agent</button> : <strong>Local preview</strong>}
-          {run.pending && <span role="status">Stop pending confirmation</span>}
+          {review ? <button onClick={review}>Review agent</button> : <strong>{api ? 'API simulation' : 'Local preview'}</strong>}
+          {pending && <span role="status" aria-live="polite">Stop pending confirmation</span>}
           <button
             className="agent-stop"
-            disabled={!!run.pending && !run.retry}
+            autoFocus={focusStop}
+            disabled={!!pending && !retry}
             onClick={() =>
-              run.retry ? agent.retry() : agent.stop(launcher ? 'companion_launcher' : 'workspace')
+              retry ? controller.retry() : controller.stop(launcher ? 'companion_launcher' : 'workspace')
             }
           >
             <CircleStop />
-            {run.retry ? 'Retry Stop / Kill' : 'Stop / Kill'}
+            {retry ? 'Retry Stop / Kill' : 'Stop / Kill'}
           </button>
         </div>
       )}
@@ -126,22 +152,94 @@ export function AgentBar({
 }
 
 const labels: Record<string, string> = {
+  'agent.preview': 'Northwind preview',
+  'agent.review': 'Review sample email',
+  'agent.preview.blocked': 'Simulation approved · Execution blocked',
+  'agent.preview.rejected': 'Simulation rejected',
+  'job.stopping': 'Stop requested',
+  'job.stopped': 'Work halted',
   review: 'Review sample email',
   protected: 'Protected control',
   mail: 'Delivery update',
 }
 
-export function AgentPanel({ agent, run }: { agent: AgentDemo; run: Run | undefined }) {
+function SimulationControls({ api }: { api: Simulation }) {
+  const [confirm, setConfirm] = useState(false)
+  const { run, jobs, offset } = api
+  const finished = run && ['stopped', 'completed'].includes(run.job.state)
+  return (
+    <>
+      <p className="simulation-label">API simulation only — no message sent or tool executed</p>
+      {api.damaged && <p role="status">Stop storage unavailable. New previews and decisions are blocked.</p>}
+      {api.pendingCreationStop && !api.creating && (
+        <p role="status">The preview ID is unknown. Retry Stop repeats the original preview request to recover its ID and immediately stop it.</p>
+      )}
+      <div className="buttons">
+        <button disabled={!api.safe || api.busy || api.active || confirm} onClick={() => api.start()}>
+          Start API preview
+        </button>
+        {run && <button disabled={api.busy || confirm} onClick={() => api.refresh()}>Refresh steps</button>}
+        {finished && !confirm && (
+          <button disabled={api.busy} onClick={() => setConfirm(true)}>Delete preview</button>
+        )}
+      </div>
+      {confirm && finished && (
+        <div className="buttons" onKeyDown={(e) => {
+          if (e.key === 'Escape') setConfirm(false)
+        }}>
+          Delete this preview, its steps and approvals?
+          <button autoFocus onClick={() => setConfirm(false)}>Cancel</button>
+          <button onClick={() => { setConfirm(false); api.deleteFinished() }}>Confirm deletion</button>
+        </div>
+      )}
+      <p role="status" aria-live="polite">
+        {api.notice || (api.creating ? 'Requesting preview…' : api.busy ? 'Checking preview…' : '')}
+      </p>
+      <section className="simulation-list" aria-label="API preview history">
+        <div className="buttons">
+          <button onClick={() => api.discover()}>Refresh previews</button>
+          {offset > 0 && <button onClick={() => api.discover(offset - pageSize)}>Newer</button>}
+          {jobs.length === pageSize && <button onClick={() => api.discover(offset + pageSize)}>Older</button>}
+        </div>
+        {api.listError && <p role="status">{api.listError}</p>}
+        {jobs.length > 0 && (
+          <div className="simulation-rows">
+            {jobs.map((job) => (
+              <button key={job.job_id} disabled={api.active || api.busy || confirm}
+                aria-label={'Open preview ' + job.job_id} onClick={() => api.open(job)}>
+                {job.job_id} · {job.state === 'needs_input' ? 'Awaiting review' : job.state}
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+    </>
+  )
+}
+
+export function AgentPanel({ agent, run, simulation }: {
+  agent: AgentDemo; run: Run | undefined; simulation?: Simulation
+}) {
+  const api = simulation?.enabled ? simulation : undefined
+  const allowed = simulation ? simulation.safe : agent.canRun
   const request = run?.request
   return (
     <section className="agent-panel">
       <h1>Agent preview</h1>
-      <p>
+      {simulation && (
+        <div className="buttons" role="group" aria-label="Preview mode">
+          <button aria-pressed={!api} disabled={simulation.active || simulation.busy || simulation.damaged}
+            onClick={() => simulation.switchMode(false)}>Offline demo</button>
+          <button aria-pressed={!!api} disabled={!api && !!run && !['stopped', 'completed'].includes(run.job.state)}
+            onClick={() => simulation.switchMode(true)}>API simulation</button>
+        </div>
+      )}
+      {api ? <SimulationControls api={api} /> : <p>
         <ShieldCheck /> {agent.listenerHealth() === undefined && 'Browser-only offline demo · '}
         Fictional Northwind sample · Live execution is disabled.
-      </p>
-      {(!run || run.decision || run.job.state === 'stopped') && (
-        <button disabled={!agent.canRun} onClick={() => agent.start(true)}>
+      </p>}
+      {!api && (!run || run.decision || run.job.state === 'stopped') && (
+        <button disabled={!allowed} onClick={() => agent.start(true)}>
           {run ? 'New local preview' : 'Start local preview'}
         </button>
       )}
@@ -154,13 +252,13 @@ export function AgentPanel({ agent, run }: { agent: AgentDemo; run: Run | undefi
           sent or executed.
         </p>
       )}
-      {run?.job.state === 'stopped' && <p role="status">Local preview stopped</p>}
-      {agent.canRun && run && request && !run.invalid && (
+      {!api && run?.job.state === 'stopped' && <p role="status" aria-live="polite">Local preview stopped</p>}
+      {allowed && run && request && !run.invalid && (
         <ApprovalPreview
           job={run.job}
           request={request}
           busy={!!run.busy}
-          decide={(choice) => void agent.decide(request, choice)}
+          decide={(choice) => void (api ?? agent).decide(request, choice)}
         />
       )}
       {run && (

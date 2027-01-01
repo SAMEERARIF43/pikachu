@@ -119,6 +119,8 @@ Keep the v1 offline sample and private-draft workflow usable throughout. Windows
 
 ### Phase 5 — General Local Task Agent (“Do Any Work Asked”)
 
+**Developer B checkpoint · 2026-12-31.** [M1 and M4 backend evidence](../history/2026-12-31_track-b-phase5-preview.md) covers a signed, authenticated Northwind simulation and durable Stop recovery. The [API guide](../backend/api/src/README.md#phase-5-northwind-simulation) describes its separate step feed and recovery controls. Live execution stays disabled. Desktop integration, trusted human interaction, release reviews and physical verification remain open.
+
 - **Scope and dependency** — `packages/contracts/`, `backend/api/`, `backend/native/` and `frontend/`. Depends on the verified queue, Playbooks, UIA and native stop controls. Review shared tool and approval schemas before implementation.
 - **Deliverables** — Route supported work first to structured, CLI, file or MCP tools with explicit permissions, then to Windows UIA, then to an opt-in local vision fallback for eligible visible surfaces. Stream ordered live steps through floating Pebble and keep **Stop/Kill** visible throughout execution. When the pet is hidden, expose the same stop control in the workspace and tray. Route unsupported or ambiguous work to a user decision.
 - **Acceptance** — Use offline fixtures to prove route order and explicit failure when a surface is blocked. Test prompt-injection resistance on screen, email and web inputs. Verify approvals are bound to the exact proposed action, cancellation fences queued and late steps, and replay cannot duplicate an action. Exercise the job stop and the operator kill switch independently. Record T08–T12 regression results.
