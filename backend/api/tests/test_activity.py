@@ -358,9 +358,9 @@ def test_invalid_retention_values_are_rejected(monkeypatch):
         monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", bad)
         with pytest.raises(RuntimeError, match="Invalid PEBBLE_ACTIVITY_RETENTION_DAYS"):
             limits.bound("PEBBLE_ACTIVITY_RETENTION_DAYS")
-    # Unset or 0 is valid and keeps automatic expiry off.
+    # Unset or 0 is valid; default is 30 days.
     monkeypatch.delenv("PEBBLE_ACTIVITY_RETENTION_DAYS", raising=False)
-    assert limits.bound("PEBBLE_ACTIVITY_RETENTION_DAYS") == 0
+    assert limits.bound("PEBBLE_ACTIVITY_RETENTION_DAYS") == 30
     monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "0")
     assert limits.bound("PEBBLE_ACTIVITY_RETENTION_DAYS") == 0
     monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "3650")
@@ -410,36 +410,76 @@ async def test_retention_purge_survives_database_restart(tracker, clock, monkeyp
     monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "1")
     db = tracker.app.state.db
     gen = await set_state(tracker, enabled=True)
+    # Record on day 1 (2026-02-01).
     assert (await record(tracker, clock, gen)).json()["recorded"]  # 2026-02-01
-    clock[0] += 86400  # 2026-02-02
+    # Advance to day 3 (2026-02-03). Cutoff = day 2. Day 1 < day 2, gets purged.
+    clock[0] += 86400 * 2
     recap_due(db)
     with db.read() as session:
-        assert session.scalars(select(Interval.day)).all() == ["2026-02-01"]
-
-    # Simulate a worker/API restart: dispose and reopen the same ledger file.
+        # Day 1 expired and purged.
+        assert session.scalars(select(Interval.day)).all() == []
+        assert session.scalar(select(Recap)) is None
+    # Simulate a worker/API restart: reopen with retention disabled.
     db.engine.dispose()
     reopened = Database(str(db.engine.url))
-    clock[0] += 86400  # 2026-02-03
-    recap_due(reopened)
+    monkeypatch.delenv("PEBBLE_ACTIVITY_RETENTION_DAYS", raising=False)
     with reopened.read() as session:
-        # Cutoff = 2026-02-02; day 1 was already purged and stays purged.
+        # Expired day 1 stayed absent; no new rows created.
         assert session.scalars(select(Interval.day)).all() == []
         assert session.scalar(select(Recap)) is None
     reopened.engine.dispose()
 
 
-def test_retention_cutoff_is_identical_for_api_and_worker(monkeypatch):
-    import time
-    from datetime import datetime, timedelta
+async def test_retention_cutoff_is_identical_for_api_and_worker(tracker, clock, monkeypatch):
+    from datetime import datetime
 
-    from src.summary_service import oldest_day
+    from sqlalchemy import select
+
+    from src.db import Interval
+    from src.worker import recap_due
 
     monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "10")
-    now = int(time.time())
-    cutoff = oldest_day(now)
-    expected = (datetime.fromtimestamp(now).date() - timedelta(days=10)).isoformat()
-    assert cutoff == expected
-    # The same bound() value drives API read filtering (oldest_day) and worker
-    # purge (recap_due -> oldest_day), so both sides are consistent.
-    monkeypatch.delenv("PEBBLE_ACTIVITY_RETENTION_DAYS", raising=False)
-    assert oldest_day(now) is None
+    db = tracker.app.state.db
+
+    # Enable tracking at day 1 noon.
+    clock[0] = int(datetime(2026, 2, 1, 12).timestamp())
+    gen = await set_state(tracker, enabled=True)
+
+    # Record on day 1 (within 10-day window when today is day 11).
+    clock[0] = int(datetime(2026, 2, 1, 12).timestamp())
+    assert (await record(tracker, clock, gen)).json()["recorded"]  # 2026-02-01
+
+    # Record on day 11 (today).
+    clock[0] = int(datetime(2026, 2, 11, 12).timestamp())
+    assert (await record(tracker, clock, gen)).json()["recorded"]  # 2026-02-11
+
+    # API read filter: cutoff = day 11 - 10 = day 1. Day >= day 1 shown.
+    clock[0] = int(datetime(2026, 2, 11, 12).timestamp())
+    intervals = (await tracker.get(ROOT + "/intervals")).json()
+    days = [r["day"] for r in intervals]
+    assert "2026-02-01" in days
+    assert "2026-02-11" in days
+
+    # Worker maintenance: delete where day < cutoff = day < day 1. Nothing deleted.
+    recap_due(db)
+    with db.read() as session:
+        days = session.scalars(select(Interval.day)).all()
+        assert "2026-02-01" in days
+        assert "2026-02-11" in days
+
+    # Advance to day 12. cutoff = day 2. Day 1 < day 2, gets purged.
+    clock[0] = int(datetime(2026, 2, 12, 12).timestamp())
+    recap_due(db)
+
+    # API should no longer show day 1.
+    clock[0] = int(datetime(2026, 2, 12, 12).timestamp())
+    intervals = (await tracker.get(ROOT + "/intervals")).json()
+    days = [r["day"] for r in intervals]
+    assert "2026-02-01" not in days
+    assert "2026-02-11" in days
+
+    # DB should also not have day 1.
+    with db.read() as session:
+        days = session.scalars(select(Interval.day)).all()
+        assert "2026-02-01" not in days
+        assert "2026-02-11" in days
