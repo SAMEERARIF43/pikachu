@@ -222,7 +222,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
   const attention = all.filter((t) => group(t) === 'Needs attention')
   const [micRisk, setMicRisk] = useState(false)
   const [signal, setSignal] = useState<Signal>()
-  const preview = useAgent(() => openPalette(false))
+  const preview = useAgent(() => openPalette(false), remote, config.scope)
   const agentState = preview.run?.job.state
   const states = [...active, ...attention].map((t) =>
     unverifiedCompletion(t) ? (t.remote?.error ? 'failed' : 'queued') : displayState(t),
@@ -569,7 +569,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
             launcher={page === 'launcher'}
             review={page === 'agent' ? undefined : () => go('agent')}
           />
-          {page === 'agent' && <AgentPanel agent={preview.agent} run={preview.run} />}
+          {page === 'agent' && <AgentPanel {...preview} />}
           {page === 'launcher' && (
             <div className="launch-banner">
               <PetIdentity {...prefs} name={name} pose={pose} pet={pet} />
