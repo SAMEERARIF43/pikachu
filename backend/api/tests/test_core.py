@@ -442,6 +442,37 @@ def test_t11_expiry_cleans_paused_job_without_waiting_for_dispatch(api, monkeypa
     assert not ready(db)
 
 
+def test_t11_concurrent_steps_cross_job_deadline(api, monkeypatch):
+    from types import SimpleNamespace
+
+    from src import ledger, worker
+
+    client, db, _ = api
+    urls = [create(client, f"expires-{i}") for i in range(2)]
+    original = worker.execute
+    now = time.time()
+    clock = SimpleNamespace(time=lambda: now)
+    monkeypatch.setattr(worker, "time", clock)
+    monkeypatch.setattr(ledger, "time", clock)
+    monkeypatch.setenv("PEBBLE_JOB_TIMEOUT_SECONDS", "10")
+
+    def delayed(*args):
+        nonlocal now
+        original(*args)
+        now += 11
+
+    monkeypatch.setattr(worker, "execute", delayed)
+    tickets = ready(db)
+    assert len(tickets) == 2
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(lambda ticket: advance(db, ticket), tickets)) == [True, True]
+    for url in urls:
+        assert [e["display_key"] for e in events(client, url)] == ["job.queued", "job.job_deadline"]
+        assert client.get(url).json()["artifacts"] == []
+        problem(command(client, url, "retry", 1), 409)
+    assert not ready(db)
+
+
 def test_t11_default_unfinished_and_daily_job_budgets(tmp_path, serve, monkeypatch):
     app = create_app(f"sqlite:///{tmp_path}/caps.db", sessions={"local": ("u", "w")})
     with serve(app, "local") as client:

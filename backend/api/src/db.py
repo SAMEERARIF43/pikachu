@@ -268,6 +268,29 @@ class Usage(Base):
     count: Mapped[int]
 
 
+class DailySpend(Base):
+    """One UTC allowance across all workspaces, independent of job deletion."""
+
+    __tablename__ = "provider_daily_spend"
+    user_id: Mapped[str] = mapped_column(primary_key=True)
+    day: Mapped[str] = mapped_column(primary_key=True)
+    micros: Mapped[int]
+
+
+class JobSpend(Base):
+    __tablename__ = "provider_job_spend"
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True)
+    micros: Mapped[int]
+
+
+class ProviderLease(Base):
+    """One in-flight Google HTTP request, shared by API and worker processes."""
+
+    __tablename__ = "google_request_leases"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    expires: Mapped[float]
+
+
 class ArtifactReceipt(Base):
     __tablename__ = "artifact_receipts"
     artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id"), primary_key=True)

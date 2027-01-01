@@ -1,7 +1,11 @@
 import base64
 import hashlib
+import multiprocessing
+import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Barrier, Event
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -11,7 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from src.api import create_app
-from src.db import Consent, Grant
+from src.db import Consent, Database, Grant
 from src.google import CALLBACK, SCOPES, GoogleConfig, GoogleReader
 from src.worker import advance, ready
 
@@ -440,6 +444,470 @@ def test_t11_provider_budget_and_timeout_release_slots(workspace, monkeypatch):
     step(db, reader)
     step(db, reader)
     assert client.get(another, headers=ADMIN).json()["state"] == "completed"
+
+
+def configure_cost(monkeypatch, *, task, daily):
+    monkeypatch.setenv("PEBBLE_PROVIDER_COST_MICROS", "7")
+    monkeypatch.setenv("PEBBLE_JOB_SPEND_LIMIT_MICROS", str(task))
+    monkeypatch.setenv("PEBBLE_DAILY_USER_SPEND_LIMIT_MICROS", str(daily))
+
+
+def test_t11_rejects_incomplete_or_invalid_limits(monkeypatch):
+    from src.limits import validate_limits
+
+    configure_cost(monkeypatch, task=0, daily=0)
+    validate_limits()
+    for name, value in (
+        ("PEBBLE_JOB_SPEND_LIMIT_MICROS", None),
+        ("PEBBLE_DAILY_USER_SPEND_LIMIT_MICROS", "-1"),
+        ("PEBBLE_PROVIDER_COST_MICROS", "0"),
+        ("PEBBLE_PROVIDER_COST_MICROS", "0.1"),
+        ("PEBBLE_PROVIDER_CONCURRENCY", "0"),
+    ):
+        with monkeypatch.context() as patch:
+            if value is None:
+                patch.delenv(name)
+            else:
+                patch.setenv(name, value)
+            with pytest.raises(RuntimeError):
+                validate_limits()
+
+
+def test_t11_user_spend_covers_other_workspaces_and_consent(workspace, monkeypatch):
+    client, _, _, mock, _ = workspace
+    configure_cost(monkeypatch, task=14, daily=14)
+    connect(client, mock, "calendar")
+    rejected = client.post(
+        "/v1/jobs", headers=OTHER, json={"connection": "google", "request_key": "other"}
+    )
+    assert rejected.status_code == 429
+    assert "spend" in rejected.json()["message"].lower()
+    _, query = begin(client, "gmail")
+    rejected = client.get(CONSENT, params={"state": query["state"], "code": "gmail"})
+    assert rejected.status_code == 429 and len(mock.records) == 2
+    local = client.post("/v1/jobs", headers=ADMIN, json={"request_key": "offline"})
+    assert local.status_code == 202
+
+
+@pytest.mark.parametrize("limit", ["cost", "deadline", "stop", "inflight_stop"])
+def test_t11_job_bound_consent_obeys_limits(workspace, monkeypatch, limit):
+    from src.db import Job
+
+    client, db, reader, mock, _ = workspace
+    connect(client, mock, "calendar")
+    configure_cost(monkeypatch, task=14, daily=100)
+    url = job(client)
+    _, query = begin(client, "gmail", job_id=url.split("/")[-1])
+    mock.challenge = query["code_challenge"]
+    if limit == "cost":
+        step(db, reader)
+    elif limit == "deadline":
+        with db.write() as session:
+            session.scalar(select(Job)).created = time.time() - 90000
+    elif limit == "stop":
+        assert command(client, url, "stop", 1).status_code == 200
+    else:
+
+        def stop_during_exchange(request):
+            response = mock.handle(request)
+            if request.url.path == "/token":
+                assert command(client, url, "stop", 1).status_code == 200
+            return response
+
+        reader.transport = httpx.MockTransport(stop_during_exchange)
+    before = len(mock.records)
+    response = client.get(CONSENT, params={"state": query["state"], "code": "gmail"})
+    assert response.status_code == (429 if limit == "cost" else 400)
+    assert len(mock.records) == before + int(limit == "inflight_stop")
+    assert [g["service"] for g in client.get("/v1/connections", headers=ADMIN).json()["items"]] == [
+        "calendar"
+    ]
+
+
+def test_t11_late_consent_finishes_as_failed_without_grant(workspace, monkeypatch):
+    from types import SimpleNamespace
+
+    from src import workspace as routes
+
+    client, _, reader, mock, _ = workspace
+    auth_id, query = begin(client, "calendar")
+    mock.challenge = query["code_challenge"]
+    now = time.time()
+    monkeypatch.setattr(routes, "time", SimpleNamespace(time=lambda: now))
+    monkeypatch.setenv("PEBBLE_STEP_TIMEOUT_SECONDS", "10")
+    exchange = reader.exchange
+
+    def delayed(*args):
+        nonlocal now
+        result = exchange(*args)
+        now += 11
+        return result
+
+    monkeypatch.setattr(reader, "exchange", delayed)
+    callback = client.get(CONSENT, params={"state": query["state"], "code": "calendar"})
+    status = client.get(f"/v1/connections/authorizations/{auth_id}", headers=ADMIN)
+    assert (callback.status_code, status.json()["status"]) == (503, "failed")
+    assert client.get("/v1/connections", headers=ADMIN).json() == {"items": []}
+
+
+def crash_after_reservation(path):
+    from src.limits import reserve_provider
+
+    class CrashingProvider:
+        def access(self, *_):
+            with reserve_provider():
+                os._exit(17)  # No cleanup, as if the worker died in a request.
+
+    db = Database(path)
+    [ticket] = ready(db)
+    advance(db, ticket, google=CrashingProvider())
+
+
+def test_t11_crashed_worker_reclaims_slot_without_refund_or_replay(workspace, monkeypatch):
+    from src.db import DailySpend, Dispatch, JobSpend, ProviderLease
+
+    client, db, reader, mock, path = workspace
+    connect(client, mock, "calendar")
+    configure_cost(monkeypatch, task=7, daily=28)
+    monkeypatch.setenv("PEBBLE_PROVIDER_CONCURRENCY", "1")
+    url = job(client)
+    process = multiprocessing.get_context("spawn").Process(
+        target=crash_after_reservation, args=(path,)
+    )
+    process.start()
+    try:
+        process.join(timeout=30)
+        assert process.exitcode == 17
+    finally:
+        if process.is_alive():
+            process.kill()
+            process.join(timeout=5)
+    assert not ready(db)
+    with db.write() as session:
+        assert session.scalar(select(DailySpend.micros)) == 7
+        assert session.scalar(select(JobSpend.micros)) == 7
+        session.scalar(select(ProviderLease)).expires = time.time() - 1
+        session.scalar(select(Dispatch)).due = time.time() - 1
+    step(db, reader)
+    assert "job.step_timeout" in client.get(url + "/events", headers=ADMIN).text
+    assert command(client, url, "retry", 1).status_code == 429
+    assert len(mock.records) == 2
+    job(client, "after-crash")
+    step(db, reader)
+    assert len(mock.records) == 3
+    with db.read() as session:
+        assert session.scalar(select(ProviderLease)) is None
+        assert session.scalar(select(DailySpend.micros)) == 14
+
+
+def assert_spend_gap(client, url):
+    snapshot = client.get(url, headers=ADMIN).json()
+    assert snapshot["state"] == "partial"
+    assert [r["kind"] for r in snapshot["artifacts"]] == ["brief"]
+    brief = client.get(artifact(client, url, "brief"), headers=ADMIN).json()
+    assert [e["kind"] for e in brief["evidence"]] == ["calendar"]
+    assert brief["draft"] is None and "spend" in brief["missing_context"][0].lower()
+    assert "job.spend_limit" in client.get(url + "/events", headers=ADMIN).text
+
+
+def test_t11_verified_brief_at_exact_spend_limit(workspace, monkeypatch):
+    client, db, reader, mock, _ = workspace
+    connect(client, mock, "calendar")
+    connect(client, mock, "gmail")
+    configure_cost(monkeypatch, task=35, daily=35)
+    before = len(mock.records)
+    url = job(client)
+    step(db, reader)
+    step(db, reader)
+    assert len(mock.records) == before + 5
+    assert client.get(url, headers=ADMIN).json()["state"] == "completed"
+    brief = client.get(artifact(client, url, "brief"), headers=ADMIN).json()
+    assert [e["kind"] for e in brief["evidence"]] == ["calendar", "gmail"]
+    assert brief["draft"] and not brief["missing_context"]
+    assert job(client) == url  # Replaying the receipt is still allowed.
+    assert len(mock.records) == before + 5 and not ready(db)
+
+
+def test_t11_concurrent_user_spend_and_retry(workspace, monkeypatch, caplog):
+    client, db, reader, mock, path = workspace
+    connect(client, mock, "calendar")
+    connect(client, mock, "gmail")
+    configure_cost(monkeypatch, task=100, daily=35)
+    before = len(mock.records)
+    urls = [job(client, f"concurrent-{i}") for i in range(2)]
+    for ticket in ready(db):
+        assert advance(db, ticket, google=reader)
+    assert len(mock.records) == before + 4
+    assert "budget.warning" in caplog.text
+    # Two independent engines race for the last affordable HTTP attempt.
+    barrier = Barrier(2)
+
+    def fetch(ticket):
+        worker_db = Database(path)
+        try:
+            barrier.wait(timeout=5)
+            return advance(worker_db, ticket, google=reader)
+        finally:
+            worker_db.engine.dispose()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(fetch, ready(db))) == [True, True]
+    assert len(mock.records) == before + 5
+    for url in urls:
+        assert_spend_gap(client, url)
+        assert command(client, url, "retry", 1).status_code == 429
+        assert_spend_gap(client, url)
+        assert client.delete(url, headers=ADMIN).status_code == 204
+    rejected = client.post(
+        "/v1/jobs", headers=ADMIN, json={"connection": "google", "request_key": "new"}
+    )
+    assert rejected.status_code == 429
+    assert not ready(db) and len(mock.records) == before + 5
+
+
+def test_t11_task_spend_survives_restart_and_failed_attempt(workspace, monkeypatch):
+    client, db, reader, mock, path = workspace
+    connect(client, mock, "calendar")
+    connect(client, mock, "gmail")
+    configure_cost(monkeypatch, task=22, daily=100)
+    url = job(client)
+    step(db, reader)
+    before = len(mock.records)
+
+    def fail(request):
+        mock.handle(request)
+        return httpx.Response(503)
+
+    reader.transport = httpx.MockTransport(fail)
+    step(db, reader)
+    assert len(mock.records) == before + 1
+    assert client.get(url, headers=ADMIN).json()["state"] == "partial"
+    reader.transport = httpx.MockTransport(mock.handle)
+    with TestClient(create_app(path, sessions=SESSIONS, google=reader)) as reopened:
+        assert command(reopened, url, "retry", 1).status_code == 429
+        assert client.get(url, headers=ADMIN).json()["version"] == 1
+        assert not ready(db) and len(mock.records) == before + 1
+    # A separate task has its own allowance, including after a worker restart.
+    another = job(client, "other")
+    step(db, reader)
+    worker_db = Database(path)
+    try:
+        step(worker_db, reader)
+    finally:
+        worker_db.engine.dispose()
+    assert_spend_gap(client, another)
+    assert len(mock.records) == before + 4
+
+
+def test_t11_shared_provider_slot_and_stop(workspace, monkeypatch):
+    from types import SimpleNamespace
+
+    from src import limits
+
+    client, db, reader, mock, _ = workspace
+    connect(client, mock, "calendar")
+    monkeypatch.setenv("PEBBLE_PROVIDER_CONCURRENCY", "1")
+    monkeypatch.setenv("PEBBLE_PROVIDER_TIMEOUT_SECONDS", "1")
+    now = time.time()
+    monkeypatch.setattr(limits, "time", SimpleNamespace(time=lambda: now, monotonic=time.monotonic))
+    first, second = job(client, "first"), job(client, "second")
+    tickets = {ticket.job_id: ticket for ticket in ready(db)}
+    started, finish = Event(), Event()
+    calls = []
+
+    def hold(request):
+        calls.append(request.url.path)
+        if len(calls) == 1:
+            started.set()
+            assert finish.wait(timeout=10)
+        return mock.handle(request)
+
+    reader.transport = httpx.MockTransport(hold)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        running = pool.submit(advance, db, tickets[first.split("/")[-1]], google=reader)
+        try:
+            assert started.wait(timeout=5)
+            # The transport is still unwinding after its timeout. Keep its slot.
+            now += 2
+            assert advance(db, tickets[second.split("/")[-1]], google=reader)
+            assert command(client, first, "stop", 1).status_code == 200
+        finally:
+            finish.set()
+        assert not running.result(timeout=5)
+    assert calls == ["/token"]
+    assert client.get(first, headers=ADMIN).json()["state"] == "stopped"
+    assert client.get(second, headers=ADMIN).json()["state"] == "failed"
+    assert "job.provider_busy" in client.get(second + "/events", headers=ADMIN).text
+    assert command(client, second, "retry", 1).status_code == 200
+    step(db, reader)
+    assert len(calls) == 3
+
+
+def test_t11_stop_fences_late_revocation(workspace):
+    client, db, reader, mock, _ = workspace
+    connect(client, mock, "calendar")
+    connect(client, mock, "gmail")
+    url = job(client)
+    step(db, reader)
+    before = client.get("/v1/connections", headers=ADMIN).json()
+
+    def stop_during_request(_request):
+        assert command(client, url, "stop", 1).status_code == 200
+        return httpx.Response(400, json={"error": "invalid_grant"})
+
+    reader.transport = httpx.MockTransport(stop_during_request)
+    [ticket] = ready(db)
+    assert not advance(db, ticket, google=reader)
+    assert not advance(db, ticket, google=reader)
+    assert client.get("/v1/connections", headers=ADMIN).json() == before
+    snapshot = client.get(url, headers=ADMIN).json()
+    assert snapshot["state"] == "stopped" and snapshot["artifacts"] == []
+    assert not ready(db)
+
+
+@pytest.mark.parametrize("boundary", ["stop", "deadline"])
+def test_t11_rechecks_before_dispatch_after_client_setup(workspace, monkeypatch, boundary):
+    from types import SimpleNamespace
+
+    from src import live
+    from src.db import JobSpend, ProviderLease
+
+    client, db, reader, mock, _ = workspace
+    connect(client, mock, "calendar")
+    configure_cost(monkeypatch, task=7, daily=7)
+    monkeypatch.setenv("PEBBLE_JOB_TIMEOUT_SECONDS", "60")
+    url = job(client)
+    now = time.time()
+    monkeypatch.setattr(live, "time", SimpleNamespace(time=lambda: now))
+
+    class DelayedSetup(httpx.MockTransport):
+        async def __aenter__(self):
+            nonlocal now
+            if boundary == "stop":
+                assert command(client, url, "stop", 1).status_code == 200
+            else:
+                now += 61
+            return await super().__aenter__()
+
+    reader.transport = DelayedSetup(mock.handle)
+    before = len(mock.records)
+    [ticket] = ready(db)
+    assert advance(db, ticket, google=reader) == (boundary == "deadline")
+    assert len(mock.records) == before
+    snapshot = client.get(url, headers=ADMIN).json()
+    assert snapshot["state"] == ("stopped" if boundary == "stop" else "failed")
+    assert not snapshot["artifacts"] and not ready(db)
+    with db.read() as session:
+        assert session.scalar(select(JobSpend)) is None
+        assert session.scalar(select(ProviderLease)) is None
+
+
+@pytest.mark.parametrize("phase", ["setup", "teardown"])
+def test_t11_provider_timeout_bounds_client_lifetime(workspace, monkeypatch, phase):
+    import asyncio
+
+    from src.db import ProviderLease
+
+    client, db, reader, mock, _ = workspace
+    connect(client, mock, "calendar")
+    monkeypatch.setenv("PEBBLE_PROVIDER_TIMEOUT_SECONDS", "1")
+    url = job(client)
+
+    class SlowClient(httpx.MockTransport):
+        async def __aenter__(self):
+            if phase == "setup":
+                await asyncio.sleep(1.5)
+            return await super().__aenter__()
+
+        async def __aexit__(self, *args):
+            if phase == "teardown":
+                await asyncio.sleep(1.5)
+            await super().__aexit__(*args)
+
+    reader.transport = SlowClient(mock.handle)
+    before = len(mock.records)
+    step(db, reader)
+    assert len(mock.records) == before + int(phase == "teardown")
+    assert "job.provider_timeout" in client.get(url + "/events", headers=ADMIN).text
+    assert client.get(url, headers=ADMIN).json()["state"] == "failed"
+    assert not ready(db)
+    with db.read() as session:
+        assert session.scalar(select(ProviderLease)) is None
+
+
+def test_t11_api_timeout_releases_slot_without_refunding_attempt(workspace, monkeypatch):
+    from src.audit import request_deadline
+    from src.db import DailySpend, ProviderLease
+    from src.limits import provider_budget, reserve_provider
+    from src.protocol import Owner
+
+    _, db, _, _, _ = workspace
+    configure_cost(monkeypatch, task=7, daily=14)
+    monkeypatch.setenv("PEBBLE_PROVIDER_CONCURRENCY", "1")
+    with provider_budget(db, Owner("a", "team"), time.time() + 60):
+        marker = request_deadline.set(time.monotonic() + 30)
+        try:
+            with pytest.raises(TimeoutError), reserve_provider():
+                request_deadline.set(time.monotonic() - 1)
+            assert request_deadline.get() < time.monotonic()
+        finally:
+            request_deadline.reset(marker)
+        with db.read() as session:
+            assert session.scalar(select(ProviderLease)) is None
+            assert session.scalar(select(DailySpend.micros)) == 7
+        with reserve_provider() as timeout:
+            assert timeout > 0
+
+
+def test_t11_deadline_before_live_claim_does_not_start_step(workspace, monkeypatch):
+    from types import SimpleNamespace
+
+    from src import live
+
+    client, db, reader, mock, _ = workspace
+    connect(client, mock, "calendar")
+    monkeypatch.setenv("PEBBLE_JOB_TIMEOUT_SECONDS", "60")
+    url = job(client)
+    # The advisory poll succeeded, but the claim waited past the deadline.
+    late = time.time() + 61
+    monkeypatch.setattr(live, "time", SimpleNamespace(time=lambda: late))
+    step(db, reader)
+    events = client.get(url + "/events", headers=ADMIN).text
+    assert "job.job_deadline" in events and "calendar.fetch" not in events
+    assert len(mock.records) == 2 and not ready(db)
+
+
+@pytest.mark.parametrize("scope", ["job", "step"])
+def test_t11_deadline_during_verified_publication(workspace, monkeypatch, scope):
+    from types import SimpleNamespace
+
+    from src import live
+    from src.db import Artifact
+
+    client, db, reader, mock, _ = workspace
+    connect(client, mock, "calendar")
+    connect(client, mock, "gmail")
+    url = job(client)
+    step(db, reader)
+    publish = live.publish
+    now = time.time()
+    monkeypatch.setattr(live, "time", SimpleNamespace(time=lambda: now))
+    monkeypatch.setenv(f"PEBBLE_{scope.upper()}_TIMEOUT_SECONDS", "10")
+
+    def delayed(*args, **kwargs):
+        nonlocal now
+        result = publish(*args, **kwargs)
+        now += 11
+        return result
+
+    monkeypatch.setattr(live, "publish", delayed)
+    step(db, reader)
+    snapshot = client.get(url, headers=ADMIN).json()
+    assert snapshot["state"] == "failed" and snapshot["artifacts"] == []
+    reason = "job.job_deadline" if scope == "job" else "job.step_timeout"
+    assert reason in client.get(url + "/events", headers=ADMIN).text
+    with db.read() as session:
+        assert session.scalar(select(Artifact)) is None
 
 
 @pytest.mark.parametrize("flag", ["PEBBLE_KILL_SWITCH", "PEBBLE_LIVE_GOOGLE_DISABLED"])

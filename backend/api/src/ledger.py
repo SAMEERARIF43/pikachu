@@ -15,6 +15,7 @@ from .db import (
     Applied,
     Approval,
     Artifact,
+    Consent,
     Dispatch,
     DraftEdit,
     Event,
@@ -23,7 +24,7 @@ from .db import (
     LiveJob,
     uid,
 )
-from .limits import job_deadline, require_enabled, spend
+from .limits import job_deadline, provider_cost, require_enabled, spend
 from .northwind import candidates
 from .protocol import Command, Input, Owner, Problem, Submit, conflict, unavailable
 from .verification import current, utc, verified_rows
@@ -198,6 +199,7 @@ def submit(session: Session, owner: Owner, body: Submit, limit: int):
     calendar = None
     if body.connection == "google":
         spend(session, owner, "provider", debit=False)
+        provider_cost(session, owner, new_job=True)
         if body.scenario != "standard":
             raise Problem(422, "Synthetic scenario requested with Google.", "Use standard.")
         calendar = session.scalar(
@@ -262,10 +264,21 @@ def apply(session: Session, job: Job, body: Command, limit: int):
         raise conflict()
     if job.state not in ACTIVE and action != "stop":
         check_capacity(session, job.user_id, limit)
+    if live and action in ("retry", "resume") and not (action == "resume" and live.calendar_only):
+        owner = Owner(job.user_id, job.workspace_id)
+        spend(session, owner, "provider", debit=False)
+        provider_cost(session, owner, job_id=job.id)
 
     pending = session.get(Dispatch, job.id)
     if live:
         live.lease = None
+        # Every command advances the revision. A pending browser handoff for
+        # the old revision must not resume reads or install a grant after Stop.
+        session.execute(
+            update(Consent)
+            .where(Consent.job_id == job.id, Consent.status.in_(("pending", "exchanging")))
+            .values(status="superseded", verifier=None)
+        )
     if calendar_only or (live and action == "retry"):
         if not calendar_only:
             calendar = session.scalar(

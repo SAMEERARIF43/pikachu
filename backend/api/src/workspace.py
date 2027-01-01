@@ -4,6 +4,7 @@ import base64
 import hashlib
 import secrets
 import time
+from contextlib import nullcontext
 from typing import Literal
 from urllib.parse import urlencode
 
@@ -28,7 +29,7 @@ from .db import (
 )
 from .google import AUTH, CALLBACK, EMAIL, SCOPES, GoogleUnavailable
 from .ledger import ACTIVE, owned
-from .limits import bound, provider_budget, require_enabled
+from .limits import bound, job_deadline, provider_budget, require_enabled
 from .protocol import Input, Key, Problem, conflict, unavailable
 from .verification import verified_rows
 
@@ -43,6 +44,12 @@ def denied():
 
 def bad_consent():
     return Problem(400, "Consent unavailable.", "Start a new Google consent request.")
+
+
+def consent_timeout():
+    return Problem(
+        503, "Google consent timed out.", "Start a new consent request.", reason="provider_timeout"
+    )
 
 
 def digest(value):
@@ -76,6 +83,14 @@ def check_owner(row, owner):
     if (row.user_id, row.workspace_id) != (owner.user_id, owner.workspace_id):
         raise denied()
     return row
+
+
+def consent_deadline(session, owner, job_id):
+    job = owned(session, owner, job_id)
+    deadline = job_deadline(job)
+    if job.state in ("paused", "pausing", "stopping", "stopped") or deadline <= time.time():
+        raise bad_consent()
+    return deadline
 
 
 def grant_wire(row):
@@ -114,8 +129,8 @@ def workspace_routes(app: FastAPI, db, provider, session_owners):
         with db.write() as session:
             require_enabled(live=True)
             if body.job_id:
-                job = owned(session, owner, body.job_id)
-                live = session.get(LiveJob, job.id)
+                consent_deadline(session, owner, body.job_id)
+                live = session.get(LiveJob, body.job_id)
                 if not live or body.service != "gmail" or live.account != account:
                     raise denied()
             for row in session.scalars(scoped(Grant, owner)):
@@ -212,13 +227,22 @@ def workspace_routes(app: FastAPI, db, provider, session_owners):
                 raise bad_consent()
             encrypted = row.verifier
             row.verifier, row.status = None, "declined" if error else "exchanging"
+            deadline = min(row.expires, time.time() + bound("PEBBLE_STEP_TIMEOUT_SECONDS"))
+            if row.job_id and not error:
+                deadline = min(deadline, consent_deadline(session, owner, row.job_id))
         if error:
             audit("consent.declined", owner=owner, outcome="declined")
             return PlainTextResponse("Google consent was declined. Return to Pebble.")
+
+        def authorize(locked_session=None):
+            with db.read() if locked_session is None else nullcontext(locked_session) as session:
+                current = session.get(Consent, row.id)
+                if not current or current.status != "exchanging":
+                    raise bad_consent()
+
         failure = None
         try:
-            deadline = min(row.expires, time.time() + bound("PEBBLE_STEP_TIMEOUT_SECONDS"))
-            with provider_budget(db, owner, deadline):
+            with provider_budget(db, owner, deadline, job_id=row.job_id, authorize=authorize):
                 refresh = provider.exchange(
                     row.service, code, provider.config.open(encrypted), row.account
                 )
@@ -228,12 +252,7 @@ def workspace_routes(app: FastAPI, db, provider, session_owners):
             failure = exc
         except TimeoutError:
             refresh = None
-            failure = Problem(
-                503,
-                "Google consent timed out.",
-                "Start a new consent request.",
-                reason="provider_timeout",
-            )
+            failure = consent_timeout()
         except GoogleUnavailable:
             refresh = None
         with db.write() as session:
@@ -245,6 +264,9 @@ def workspace_routes(app: FastAPI, db, provider, session_owners):
             attempt = session.get(Consent, row.id)
             if not attempt or attempt.status != "exchanging" or attempt.expires <= time.time():
                 raise bad_consent()
+            if deadline <= time.time():
+                refresh = None
+                failure = failure or consent_timeout()
             grants = session.scalars(scoped(Grant, owner)).all()
             live = session.get(LiveJob, attempt.job_id) if attempt.job_id else None
             if (
