@@ -220,6 +220,10 @@ SQLite setup.
 | `PEBBLE_UNFINISHED_LIMIT` | 20 | 1–500 unfinished jobs per user across workspaces |
 | `PEBBLE_DAILY_JOB_LIMIT` | 100 | 1–5,000 new jobs per user and workspace per UTC day |
 | `PEBBLE_DAILY_PROVIDER_LIMIT` | 500 | 1–50,000 Google HTTP attempts per user and workspace per UTC day |
+| `PEBBLE_PROVIDER_CONCURRENCY` | 3 | 1–100 concurrent Google HTTP requests shared by API and workers on one ledger |
+| `PEBBLE_PROVIDER_COST_MICROS` | unset | 1–10¹² millionths of the accounting currency per Google HTTP attempt |
+| `PEBBLE_JOB_SPEND_LIMIT_MICROS` | unset | 0–10¹² millionths for a job across all revisions and retries |
+| `PEBBLE_DAILY_USER_SPEND_LIMIT_MICROS` | unset | 0–10¹² millionths per user across workspaces per UTC day |
 | `PEBBLE_API_TIMEOUT_SECONDS` | 20 | 1–120 seconds to begin a response |
 | `PEBBLE_PROVIDER_TIMEOUT_SECONDS` | 5 | 1–30 seconds per Google HTTP request |
 | `PEBBLE_JOB_TIMEOUT_SECONDS` | 86400 | 1–604,800 seconds from original admission, including time queued or paused |
@@ -238,6 +242,33 @@ A running job that loses Gmail availability because of a timeout or budget
 limit can return a partial brief with verified Calendar evidence. A timed
 out Calendar step fails the job and releases its running slot. SSE can
 continue after its response headers are sent.
+
+Before any priced use, set all three monetary variables identically on the
+API and every worker. Choose a conservative fixed upper bound per attempt
+in one currency. Startup rejects incomplete pricing. With all three unset,
+only request counts and concurrency apply. A zero cap blocks chargeable work.
+This model has no provider invoice or variable usage reconciliation.
+It cannot protect against an understated price or inconsistent process settings.
+
+An admission check rejects unaffordable starts and retries. The provider
+deadline covers client setup, the request and client shutdown. After setup,
+one serialized transaction rechecks authorization and time, acquires a slot
+and reserves the full attempt cost against the applicable counters.
+Job-linked reconnects use the job's spending limit and original deadline.
+Standalone OAuth uses the user's allowance. The audit event `budget.warning`
+marks the first crossing of 80% of each cap. Failed or interrupted attempts
+retain their reservations. Job deletion preserves the daily total. Offline
+Northwind uses no provider budget.
+
+The client releases its slot when the HTTP stream ends, even after the API
+request times out. Only the slot cleanup can outlive the API write deadline.
+Abandoned slots can be reclaimed on the next reservation five seconds after
+the request deadline.
+The grace period allows cancellation to finish and grants no extra time to
+publish results. A hung transport that outlives the grace period may still
+be winding down when another process reclaims its slot. Stop cannot retract
+a request already sent. It invalidates the job's lease and pending consent.
+No later response can publish work or change a grant for that stopped revision.
 
 To stop new work during a pilot incident, stop the worker, set the
 appropriate switch to `1` in both process environments, and restart the API
@@ -314,8 +345,8 @@ settings, intervals and recaps. No provider credentials or model calls are neede
   workspace intervals and recaps, disabling tracking and labels, preserving
   Privacy Pause and rotating the generation. SQLite secure_delete is enabled.
   External backups require separate cleanup.
-- Set `PEBBLE_ACTIVITY_RETENTION_DAYS` identically on the API and worker
-  (1–3650, for example 30). An unset value or 0 keeps automatic expiry off.
+- Set `PEBBLE_ACTIVITY_RETENTION_DAYS` identically on the API and worker.
+  Unset or explicit 0 disables automatic expiry. Positive values are 1–3650.
   With expiry enabled, each workspace retains today and that many preceding
   local calendar days. Reads hide older activity immediately. The worker
   purges old minutes and recaps on its next maintenance pass (at startup
