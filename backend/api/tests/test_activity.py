@@ -349,3 +349,97 @@ async def test_retention_preserves_boundary_and_purges_while_blocked(tracker, cl
     assert (await tracker.get(ROOT)).json()["paused"]
     monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "30")
     assert (await tracker.get(ROOT + "/recaps")).json() == []
+
+
+def test_invalid_retention_values_are_rejected(monkeypatch):
+    from src import limits
+
+    for bad in ("abc", "-1", "3651", "1.5", ""):
+        monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", bad)
+        with pytest.raises(RuntimeError, match="Invalid PEBBLE_ACTIVITY_RETENTION_DAYS"):
+            limits.bound("PEBBLE_ACTIVITY_RETENTION_DAYS")
+    # Unset or 0 is valid and keeps automatic expiry off.
+    monkeypatch.delenv("PEBBLE_ACTIVITY_RETENTION_DAYS", raising=False)
+    assert limits.bound("PEBBLE_ACTIVITY_RETENTION_DAYS") == 0
+    monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "0")
+    assert limits.bound("PEBBLE_ACTIVITY_RETENTION_DAYS") == 0
+    monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "3650")
+    assert limits.bound("PEBBLE_ACTIVITY_RETENTION_DAYS") == 3650
+
+
+def test_validate_limits_catches_bad_retention_at_startup(monkeypatch):
+    from src import limits
+
+    monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "not-a-number")
+    with pytest.raises(RuntimeError):
+        limits.validate_limits()
+
+
+async def test_retention_preserves_non_expired_activity(tracker, clock, monkeypatch):
+    from src.worker import recap_due
+
+    monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "1")
+    db = tracker.app.state.db
+    gen = await set_state(tracker, enabled=True)
+    # Record on day 1 (2026-02-01).
+    assert (await record(tracker, clock, gen)).json()["recorded"]
+    # Advance to day 2 (2026-02-02) and record again.
+    clock[0] += 86400
+    assert (await record(tracker, clock, gen)).json()["recorded"]
+    # Cutoff = today - 1 day = 2026-02-01. Both days are kept.
+    recap_due(db)
+    days = [r["day"] for r in (await tracker.get(ROOT + "/intervals")).json()]
+    assert days == ["2026-02-01", "2026-02-02"]
+    # Advance to day 3. Day 1 is now expired; day 2 must be preserved.
+    clock[0] += 86400
+    recap_due(db)
+    days = [r["day"] for r in (await tracker.get(ROOT + "/intervals")).json()]
+    assert "2026-02-01" not in days
+    assert "2026-02-02" in days
+    # Non-expired recap for day 2 is preserved.
+    recaps = (await tracker.get(ROOT + "/recaps")).json()
+    assert [r["day"] for r in recaps] == ["2026-02-02"]
+
+
+async def test_retention_purge_survives_database_restart(tracker, clock, monkeypatch):
+    from sqlalchemy import select
+
+    from src.db import Database, Interval, Recap
+    from src.worker import recap_due
+
+    monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "1")
+    db = tracker.app.state.db
+    gen = await set_state(tracker, enabled=True)
+    assert (await record(tracker, clock, gen)).json()["recorded"]  # 2026-02-01
+    clock[0] += 86400  # 2026-02-02
+    recap_due(db)
+    with db.read() as session:
+        assert session.scalars(select(Interval.day)).all() == ["2026-02-01"]
+
+    # Simulate a worker/API restart: dispose and reopen the same ledger file.
+    db.engine.dispose()
+    reopened = Database(str(db.engine.url))
+    clock[0] += 86400  # 2026-02-03
+    recap_due(reopened)
+    with reopened.read() as session:
+        # Cutoff = 2026-02-02; day 1 was already purged and stays purged.
+        assert session.scalars(select(Interval.day)).all() == []
+        assert session.scalar(select(Recap)) is None
+    reopened.engine.dispose()
+
+
+def test_retention_cutoff_is_identical_for_api_and_worker(monkeypatch):
+    import time
+    from datetime import datetime, timedelta
+
+    from src.summary_service import oldest_day
+
+    monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "10")
+    now = int(time.time())
+    cutoff = oldest_day(now)
+    expected = (datetime.fromtimestamp(now).date() - timedelta(days=10)).isoformat()
+    assert cutoff == expected
+    # The same bound() value drives API read filtering (oldest_day) and worker
+    # purge (recap_due -> oldest_day), so both sides are consistent.
+    monkeypatch.delenv("PEBBLE_ACTIVITY_RETENTION_DAYS", raising=False)
+    assert oldest_day(now) is None
