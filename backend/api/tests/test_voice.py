@@ -2,6 +2,7 @@
 
 import asyncio
 import socket
+from contextlib import contextmanager
 from queue import Queue
 from threading import Event
 
@@ -265,6 +266,41 @@ async def test_privacy_and_kill(rig, monkeypatch):
     rig.release.set()
     await wait_for(rig.mic.closed.is_set)
     assert (await rig.client.post(ROOT + "/enable")).status_code == 503
+    assert not jobs(rig) and not rig.spoken
+
+
+async def test_resume_cannot_undo_voice_cancellation_before_pause_returns(rig, monkeypatch):
+    rig.release.clear()
+    await enable(rig)
+    rig.mic.feed(1, 2, 2, 2, 0, 0, 0, 0)
+    await wait_for(rig.started.is_set)
+
+    committed = Event()
+    finish = Event()
+    write = rig.db.write
+
+    @contextmanager
+    def delay_first_response():
+        with write() as session:
+            yield session
+        if not committed.is_set():
+            committed.set()
+            finish.wait(3)
+
+    monkeypatch.setattr(rig.db, "write", delay_first_response)
+    pause = asyncio.create_task(rig.client.patch("/v1/activity", json={"paused": True}))
+    try:
+        await wait_for(committed.is_set)
+        settings = (await rig.client.get("/v1/activity")).json()
+        assert settings["paused"] is True
+        resume = {"paused": False, "generation": settings["generation"]}
+        assert (await rig.client.patch("/v1/activity", json=resume)).status_code == 200
+    finally:
+        finish.set()
+        assert (await pause).status_code == 200
+    assert rig.cancel.is_set() and rig.mic.closed.is_set()
+    rig.release.set()
+    await asyncio.to_thread(rig.voice.join, 2)
     assert not jobs(rig) and not rig.spoken
 
 

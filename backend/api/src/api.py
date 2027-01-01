@@ -236,8 +236,6 @@ def create_app(
             }.get(getattr(request.scope.get("route"), "name", None))
             if event_name and response.status_code < 400:
                 audit(event_name, owner=getattr(request.state, "owner", None))
-                if event_name == "activity.settings":
-                    await run_in_threadpool(app.state.voice.privacy_changed, owner)
                 if event_name in ("activity.settings", "activity.delete"):
                     await run_in_threadpool(app.state.invalidate_recordings, owner)
         finally:

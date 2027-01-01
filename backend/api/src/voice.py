@@ -2,7 +2,7 @@
 
 import time
 from collections.abc import Callable
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from threading import Event, Lock, Thread
 from typing import Protocol
@@ -160,19 +160,29 @@ class Voice:
 
     def stop(self, owner, state):
         with self.lock:
-            # Record even when this owner has no open device yet. Owners come
-            # from the fixed session map, never from client-supplied identifiers.
-            self.stopped_at[owner] = time.monotonic()
-            if owner != self.owner:
-                return
-            self.close_locked(state)
-            audit("voice.stop", owner=owner, outcome=self.state)
+            self._stop_locked(owner, state)
 
-    def privacy_changed(self, owner):
-        with self.db.read() as session:
-            row = session.get(Tracking, (owner.user_id, owner.workspace_id))
-            if row and row.paused:
-                self.stop(owner, "off")
+    def _stop_locked(self, owner, state):
+        # Record even when this owner has no open device yet. Owners come
+        # from the fixed session map, never from client-supplied identifiers.
+        self.stopped_at[owner] = time.monotonic()
+        if owner != self.owner:
+            return
+        self.close_locked(state)
+        audit("voice.stop", owner=owner, outcome=self.state)
+
+    @contextmanager
+    def pause_on_commit(self, owner):
+        # Match process() lock order (writer, then microphone). A concurrent
+        # resume must never erase the pause before capture is cancelled.
+        with self.lock:
+            if owner == self.owner:
+                self.cancel.set()
+            try:
+                yield
+            finally:
+                # Close outside the transaction, even if the commit failed.
+                self._stop_locked(owner, "off")
 
     def join(self, timeout):
         if self.thread:
