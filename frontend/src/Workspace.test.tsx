@@ -248,6 +248,27 @@ it('T04 keeps calendar-only partial, exports redacted history and deletes the re
   expect(screen.queryByText('Delete job')).toBeNull()
 })
 
+it.each([200, 202])('T09 keeps memory recoverable after an unconfirmed DELETE (HTTP %i)', async status => {
+  const api = await start()
+  api.state.rows = [{ id: 'm1', kind: 'preference', value: 'Keep this preference' }]
+  click('Memory')
+  await screen.findByText('Keep this preference')
+  click('Forget')
+  api.fetch.mockResolvedValueOnce(new Response(null, { status }))
+  click('Confirm forget')
+  await screen.findByText('Could not confirm deletion. Try again.')
+  expect(api.requests()).toContainEqual(['DELETE', '/v1/memory/m1'])
+  expect(screen.queryByText(/Memory forgotten/)).toBeNull()
+  expect(button('Edit')).toHaveFocus()
+  click('Connections')
+  click('Memory')
+  await screen.findByText('Keep this preference')
+  click('Forget')
+  click('Confirm forget')
+  await screen.findByText(/Memory forgotten/)
+  expect(screen.queryByText('Keep this preference')).toBeNull()
+})
+
 it('T09 a fresh workspace rejects a forgotten ID from stale reads and edits after reload', async () => {
   const api = service()
   const connection = { base: 'http://127.0.0.1:8000', token, scope: 'test' }

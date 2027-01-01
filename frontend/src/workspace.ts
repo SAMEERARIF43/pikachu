@@ -151,7 +151,8 @@ export class Workspace extends SimulationClient {
     return result
   }
   async forget(item: Memory, signal: AbortSignal) {
-    await this.request('memory/' + id(item.id), signal, undefined, undefined, 'DELETE')
+    const response = await this.request('memory/' + id(item.id), signal, undefined, undefined, 'DELETE')
+    if (response.status !== 204) throw Error('Deletion not confirmed')
     this.deleted.add(item.id)
     try {
       localStorage.setItem(this.key, JSON.stringify([...this.forgotten()]))

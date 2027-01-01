@@ -224,6 +224,16 @@ it.each(['approval_id', 'inputs_hash', 'proposed_effect'] as const)(
   },
 )
 
+it('T11 rejects oversized decision JSON before sending a request', async () => {
+  const state = await server()
+  const client = new SimulationClient(api)
+  await expect(client.decision({
+    approval_id: 'choice', job_id: 'n'.repeat(8192), job_revision: 1,
+    decision: 'approve', decided_at_utc: now(),
+  }, new AbortController().signal)).rejects.toThrow('Decision too large')
+  expect(state.paths).toEqual([])
+})
+
 it('T11 caps the approval response at 8192 UTF-8 bytes including split multibyte text', async () => {
   const { record } = await server()
   record.request.inputs_summary = '東京'

@@ -27,7 +27,7 @@ This snapshot uses `main` at `01fd9cc` (PR #60). The [team plan](docs/TEAM_BUILD
 - [ ] **7 · Offline Northwind** — Verify preview and Stop/Kill in the workspace and launcher.
 - [ ] **Voice and replay** — With B, verify real offline models, queue admission, false wakes and cancellation on mute or Privacy Pause without retaining audio. Confirm ordinary SSE receipt and replay cursors end to end.
 
-**Track B dependencies** — #32 (`1404c81`) merged ledger migration and typed summaries. #25 (`aa5bfce`) is integrated under `backend/api/`. Track B still owns the open `backend/api/tests/test_voice.py` conflict fix and backend CI. Keep live teaching off until the joint [Milestone 3.5 checks](docs/TEAM_BUILD_PLAN.md#integration-milestone-35) pass.
+**Track B dependencies** — #32 (`1404c81`) merged ledger migration and typed summaries. #25 (`aa5bfce`) is integrated under `backend/api/`. The `backend/api/tests/test_voice.py` conflict was open at this checkpoint. [#63](https://github.com/SAMEERARIF43/pikachu/pull/63) later reported a fix at `5bb2aaa`. Track B owns backend CI confirmation. Keep live teaching off until the joint [Milestone 3.5 checks](docs/TEAM_BUILD_PLAN.md#integration-milestone-35) pass.
 
 ## Desktop follow-up · Developer B request
 
@@ -138,7 +138,7 @@ Use an authorized Google test account with controlled messages. Confirm that the
 
 ### Track A — Measure the experience
 
-- [x] Test the offline keyboard workflow with the pet hidden or static, reduced motion, verified versus incomplete work and the unsupported-claim warning (#56). Keep the joint release checks separate.
+- [x] Test the offline keyboard workflow with the pet hidden or static, reduced motion, verified versus incomplete work and the unsupported-claim warning ([#56](https://github.com/SAMEERARIF43/pikachu/pull/56), `9631e75`). Keep the joint release checks separate.
 - [ ] Collect at least 200 runs per key workflow. Record device, build, network and cold/warm conditions. Report p50 and p95 for reaction, displayed durable receipt, first correct result and verified completion. Include errors, timeouts and exclusions.
 - [ ] Measure idle CPU over ten minutes on the reference Apple silicon Mac. Record memory and energy use. Repeat accessibility checks on the release build.
 - [ ] Moderate five sample sessions. Ask each participant what ran, which sources were read, how to stop, where to inspect evidence and whether anything was sent.

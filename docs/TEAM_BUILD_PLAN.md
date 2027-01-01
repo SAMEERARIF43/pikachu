@@ -6,45 +6,48 @@
 
 ## Live status
 
+**Developer A · 2027-01-01 · [#60](https://github.com/SAMEERARIF43/pikachu/pull/60) (`01fd9cc`).** GO for authenticated Northwind simulation only. Phase 5 live execution remains **DISABLED**.
+
+**PR #59 automated baseline** (`03ab684`) — Developer A reported 321/321 frontend, 47/47 contract and 31/31 Rust tests. [PR #60 loopback evidence](../history/2027-01-01_track-a-phase5-loopback-03ab684.md) records 23/23 checks over 69 HTTP responses from the real client against local FastAPI at that build. The run exercised transport and validators, without React, Tauri or physical hardware.
+
+**Physical Windows Checks 1–7 · Dell Inspiron 15 3535 · PENDING / UNVERIFIED.** Begin with placement and click-through in the [hardware checklist](../history/2026-12-30_track-a-windows-verification-a996b65.md#physical-windows-run). Use a pinned build that includes #51 (`1d043e8`).
+
 **Implemented** means code exists with component tests. **Integrated** requires the real user flow across the relevant layers. **Hardware-verified** requires a recorded run on a named target OS and device. Mocked IPC, browser previews and compilation alone cannot establish native behavior.
 
-**Through [#60](https://github.com/SAMEERARIF43/pikachu/pull/60) (`01fd9cc`) · 2027-01-01.** [#28](https://github.com/SAMEERARIF43/pikachu/pull/28) (`01d729f`) established the layout, #29 reconciled the roadmap and Tauri paths, and #31 recorded the earlier team checkpoint. See the [original integration report](../history/2026-12-26_integrate-sprint3.md) for the initial test scope.
+**2027-01-01 · [Integration Milestone 3.5](#integration-milestone-35) is open.** On the integration branch combining `c1b1976` and `01fd9cc`, 4 of 10 groups are checked. The six open groups cover companion hardware, Windows capture policy, activity accuracy, retention settings, offline voice and the joint end-to-end run. The [pilot gates](#6-joint-exit-gates-both-owners-sign-off-together) remain open.
 
-**GO for authenticated Northwind simulation only. Phase 5 live execution is DISABLED.** Neither an approval choice nor a tray acknowledgement authorizes any action. Integration Milestone 3.5 remains open. Keep live teaching off.
+**Keep live teaching and Phase 5 execution disabled.** A preview, a saved Playbook or a tray acknowledgement grants no permission to act. Complete Milestone 3.5 before live teaching. Live execution requires M1 and M4 enforcement, both owners’ written approval of the #37 and #49 workspace permissions and a separate team decision. All seven physical Windows checks must pass with recorded evidence.
 
 ### Automated checks and Windows hardware verification
 
 **Automated baseline at `a996b65`** — 31/31 Rust tests passed on Windows MSVC with zero Rust warnings. The contract suite passed 47/47 and the frontend suite passed 243/243. [View CI evidence](../history/2026-12-30_track-a-windows-verification-a996b65.md#done).
 
-**PR #59 automated baseline** (`03ab684`) — Developer A reported 321/321 frontend, 47/47 contract and 31/31 Rust tests. [PR #60 loopback evidence](../history/2027-01-01_track-a-phase5-loopback-03ab684.md) records 23/23 checks over 69 HTTP responses from the real client against local FastAPI at that build. The run exercised transport and validators, without React, Tauri or physical hardware.
-
-**Physical Windows Checks 1–7 · Dell Inspiron 15 3535 · PENDING / UNVERIFIED.** The last column refers to the [hardware checklist](../history/2026-12-30_track-a-windows-verification-a996b65.md#physical-windows-run). Use a pinned build that includes #51 (`1d043e8`).
+**Physical Windows verification is pending.** [Checks 1–7](../history/2026-12-30_track-a-windows-verification-a996b65.md#physical-windows-run) are all **UNTESTED / UNVERIFIED**. The numbers in the last column refer to the hardware log.
 
 | v2 feature | Implemented | Integration and automated evidence | Windows hardware evidence |
 |---|---|---|---|
-| 0 · Workspace | Launcher, split evidence and private drafts (#17, #34–#35) | Offline keyboard workflow, motion and fallback modes, limit and claim disclosures (#56) | Native accessibility pending |
-| 1 · Floating Pebble | Two windows, tray, drag, restore and ten states (#20, #28, #33–#35) | Shell and placement tests | 1 · Placement, click-through, display changes and shortcut conflicts pending |
-| 2 · Activity and coach | Opt-in Windows watcher, authenticated SQLite WAL ledger, summaries and recap (#30, #32–#33) | Tests cover acknowledgements, policy, retention, deletion, pause during resume and stalled suspension (#40, #44, #49, #51) | 2, 6 · Watcher, AFK, Privacy Pause and fresh consent after acknowledgement pending |
-| 3 · Offline voice | Local adapters, indicators and mute (#23, #33, #44) | Synthetic queue and cancellation tests. Real model wiring and reordered requests pending | Offline microphone and model benchmarks pending |
-| 4 · Playbooks | Compiler and store (#25), Studio and one-shot semantic UIA inspection (#36–#38) | Typed dry runs and versioned deletion tested (#41, #44). Default API snapshot integration pending. No UIA execution | 3 · Authorized editor inspection, window move and restart pending |
-| 5 · Local agent | Contracts and Web Crypto (#39, #42–#43), local previews and tray Stop recovery (#45–#49) | Signed simulation (#57), authenticated client (#59) and real loopback replay and recovery (#60) | 4, 5, 7 · Visible tray Stop, hidden Stop across reload and Northwind controls pending |
+| 0 · Workspace | Split-pane evidence and private draft, themes, command palette and event stepper | Four offline scenarios and keyboard controls tested. Northwind replays fictional data. | Native accessibility pending |
+| 1 · Floating Pebble | Pet window, tray, saved placement, click-through and ten display states | [Ubuntu launcher, drag, hide and restart](../history/2026-12-31_ubuntu-drag-launcher.md) exercised on a virtual display. Plain-icon and placement tests pass. | 1 · Click-through, monitor changes, focus and shortcut conflicts pending |
+| 2 · Activity and coach | Opt-in Windows watcher, authenticated SQLite WAL ledger, 12h/24h summaries and daily recap | Panel and API tests cover consent, pause, deletion and expiry. The watcher supports selected packaged Notepad and Paint windows. Coaching uses fixed rules. | 2, 6 · Watcher, idle time, recap accuracy, pause and fresh consent pending |
+| 3 · Offline voice | Configurable microphone adapter, indicators and mute | Synthetic queue and cancellation tests only. The [default API](../backend/api/src/main.py) supplies no voice factory. Model setup and offline recognition remain open. | Microphone and local model run pending |
+| 4 · Playbooks | Studio, one-shot read-only Windows UIA inspection, compiler, store and typed dry runs | Fixture tests cover versioned edits, deletion and ambiguous targets. The default API lacks a trusted UIA snapshot. | 3 · Approved editor, moved window and restart pending |
+| 5 · Local agent | Local preview, authenticated Northwind simulation and tray controls | The [local demo](../frontend/src/agent.ts) runs in memory. The [API simulation](../backend/api/src/agent.py) persists decisions and Stop in SQLite. Tray acknowledgement stays process-local. Neither preview dispatches tools. | 4, 5, 7 · Visible and hidden tray Stop, reload and preview controls pending |
 
-### Completed reviews
-
-- [x] **Joint A+B capability sign-off** — Developer A confirmed in writing at `e606d59`. Developer B signed off on [#37](https://github.com/SAMEERARIF43/pikachu/pull/37#pullrequestreview-6533614904) and [#49](https://github.com/SAMEERARIF43/pikachu/pull/49#issuecomment-8231016287). The six grants added by these PRs in `workspace.json` apply only to the `main` window. The floating companion receives none of them.
-  - #37 (`1d4a3ee`) — `allow-teach-start`, `allow-teach-stop`, `allow-teach-capture`, `allow-resolve-semantic-target`.
-  - #49 (`a996b65`) — `allow-stop-status`, `allow-acknowledge-stop`.
-- [x] **Windows startup** — [#54](https://github.com/SAMEERARIF43/pikachu/pull/54) (`6221ea4`) invokes Bash explicitly. [Windows CI](https://github.com/SAMEERARIF43/pikachu/actions/runs/52815834420/job/163488886941) passed. Developer A also verified `tests/test_start.py` on Windows 11 in 0.47s.
-- [x] **Developer A review of [#57](https://github.com/SAMEERARIF43/pikachu/pull/57) (`e606d59`)** — All 26 files stayed outside Track A and shared paths. Review covered mismatched keys, digest and ten-minute expiry checks, the operator kill switch and inert `blocked` / `stopped` outcomes.
-- [x] **Developer B · M1 simulation** — Verify the pinned Ed25519 signature, exact server proposal, account, owner, revision and ten-minute lifetime before a decision. [Backend checks](../history/2026-12-31_track-b-phase5-preview.md)
-- [x] **Developer B · M4 simulation** — Exercise atomic consumption, durable Stop, lost acknowledgement, rollback and second-client step replay on a file-backed SQLite WAL ledger. No tool dispatch.
+**Integrated simulation evidence** — [Backend checks](../history/2026-12-31_track-b-phase5-preview.md) cover signed proposals and durable replay. The [Northwind client report](../history/2027-01-01_track-a-phase5-loopback-03ab684.md) records 23/23 checks from Node to FastAPI at `03ab684`. Physical desktop behavior and live actions remain unverified.
 
 ### Pending Developer B and joint sign-off
 
-- [ ] **Developer A** — Begin the seven physical checks with companion placement and click-through. Record each result on the Dell. Inspect an editor only with prior authorization and without activating controls.
-- [ ] **Developer B** — Resolve the conflict markers in `backend/api/tests/test_voice.py` and confirm backend CI.
-- [ ] **Both · Milestone 3.5** — Confirm ordinary job [cursor semantics](../history/2026-12-29_track-b-privacy-ledger-hardening.md) end to end. The queued receipt reports 1, replay from 0 starts at 1, and replay after 1 starts at 2. The #60 agent `/steps` run covers a separate feed. Verify offline voice and watcher-to-recap behavior below.
-- [ ] **Both · Execution gate** — Verify native Stop and trusted human approval on target hardware, complete the joint security and release checks and obtain separate written authorization before any live execution.
+The [completed reviews](#completed-reviews) cover the written sign-off in the Developer A item below. Only the physical Windows checks remain in that item. The desktop transport passed for simulation. Its release-candidate checks remain open.
+
+- [ ] **Track B verification** — The voice-test conflict was open at `01fd9cc`. [#63](https://github.com/SAMEERARIF43/pikachu/pull/63) subsequently reported a fix. Track B owns backend CI confirmation.
+- [x] **Developer B · M1 simulation** — Verify the pinned Ed25519 signature, exact server proposal, account, owner, revision and ten-minute lifetime before a decision. [Backend checks](../history/2026-12-31_track-b-phase5-preview.md)
+- [x] **Developer B · M4 simulation** — Exercise atomic consumption, durable Stop, lost acknowledgement, rollback and second-client step replay on a file-backed SQLite WAL ledger. No tool dispatch.
+- [x] **Developer B · Windows startup test** — [#54](https://github.com/SAMEERARIF43/pikachu/pull/54) invokes Bash explicitly in [test_start.py](../backend/api/tests/test_start.py). The [isolated Windows CI test](https://github.com/SAMEERARIF43/pikachu/actions/runs/52815834420/job/163488886941) passed at `d5a8927` according to the backend report above.
+- [x] **Developer B · Workspace review** — The backend report records [#37 approval](https://github.com/SAMEERARIF43/pikachu/pull/37#pullrequestreview-6533614904) for four teaching and read-only resolution permissions and [#49 sign-off](https://github.com/SAMEERARIF43/pikachu/pull/49#issuecomment-8231016287) for `allow-stop-status` and `allow-acknowledge-stop`. All six grants are limited to the `main` window.
+- [ ] **Developer A** — Record independent written sign-off for [workspace.json](../backend/native/capabilities/workspace.json) and complete the [seven Windows checks](../history/2026-12-30_track-a-windows-verification-a996b65.md#physical-windows-run) on a pinned build containing #51.
+- [ ] **Developer B · M1 before live execution** — Issue an Ed25519-signed `ApprovalRecord` for each proposal. Verify the signature, exact inputs, target, effect, owner, account, expiry and current revision before consuming a decision on the integrated candidate.
+- [ ] **Developer B · M4 before live execution** — Persist single-use decisions and Stop fences in SQLite WAL. Authenticate the Phase 5 step stream and verify ordered replay across restarts on the integrated candidate.
+- [ ] **Both** — Review the integrated branch and CI, verify authenticated desktop transport, confirm the [receipt and replay sequence](../history/2026-12-29_track-b-privacy-ledger-hardening.md), close the Milestone 3.5 exit below and test the independent operator kill switch on the candidate.
 
 ## 0. What we're building (one paragraph)
 
@@ -74,9 +77,18 @@ Reuse working features. The sprint lists below retain the v1 pilot checks. Check
 
 ## 3. Developer A — Frontend / Native Desktop / UX
 
+### Completed reviews
+
+- [x] **Joint A+B capability sign-off** — Developer A confirmed in writing at `e606d59`. Developer B signed off on [#37](https://github.com/SAMEERARIF43/pikachu/pull/37#pullrequestreview-6533614904) and [#49](https://github.com/SAMEERARIF43/pikachu/pull/49#issuecomment-8231016287). The six grants added by these PRs in `workspace.json` apply only to the `main` window. The floating companion receives none of them.
+  - #37 (`1d4a3ee`) — `allow-teach-start`, `allow-teach-stop`, `allow-teach-capture`, `allow-resolve-semantic-target`.
+  - #49 (`a996b65`) — `allow-stop-status`, `allow-acknowledge-stop`.
+- [x] **Windows startup** — [#54](https://github.com/SAMEERARIF43/pikachu/pull/54) (`6221ea4`) invokes Bash explicitly. [Windows CI](https://github.com/SAMEERARIF43/pikachu/actions/runs/52815834420/job/163488886941) passed. Developer A also verified `tests/test_start.py` on Windows 11 in 0.47s.
+- [x] **Developer A review of [#57](https://github.com/SAMEERARIF43/pikachu/pull/57) (`e606d59`)** — All 26 files stayed outside Track A and shared paths. Review covered mismatched keys, digest and ten-minute expiry checks, the operator kill switch and inert `blocked` / `stopped` outcomes.
+
+- [x] **Desktop implementation** — #20 and #28 delivered the dual windows, draggable placement, hide and restore controls and tray. The remaining window checks require native testing.
+
 ### Sprint 3 (Days 8–14) — Close the desktop shell
-- [x] Implement transparent, frameless floating Pebble with draggable, persisted, screen-bound placement, hide/restore and tray controls (#20, #28).
-- [ ] Verify right-side default placement, multi-monitor behavior, hide/restore, tray and clean shutdown on hardware. Check optional launch-on-login separately.
+- [ ] Build/verify the native window: transparent, frameless, right-side default placement, draggable, screen-boundary aware, position persisted, multi-monitor safe, hide/restore, system tray, optional launch-on-login, clean shutdown.
 - [ ] Pet must not steal keyboard focus; support click-through where sensible.
 - [x] Wire visual states to real events only (idle, active, working, thinking, sleeping, listening, task-completed, notification, error, tracking-paused) — no decorative animation when nothing is happening.
 - [x] Support reduced-motion and a static-icon fallback mode.
@@ -87,17 +99,21 @@ Reuse working features. The sprint lists below retain the v1 pilot checks. Check
 - [x] Wire all six job commands (pause/resume/stop/clarify/change/retry) with pending-until-acknowledged UI.
 
 ### Sprint 4 (Days 15–21) — Consent, memory, activity UI
-- [x] Wire the system-browser handoff (#15) and separate Calendar/Gmail consent previews with a cancel path that preserves the offline sample (#52, `d1b9f62`). Real-account verification remains a joint gate.
-- [x] Preserve Calendar when Gmail access is lost, mark email unknown and offer Reconnect or Finish calendar only (#52, T04).
-- [x] Show source dates, conflicts, missing context and an editable private draft with the nothing-sent badge and no Send action (#17, #56).
-- [x] Add the memory dashboard with confirmed values, origin, scope, expiry, edit, Forget and temporary mode (#53, `5a1480c`, T09).
-- [x] Export scoped history metadata and activity totals, confirm deletion and explain what remains in Google (#55, `9955e02`). Support local activity and recap deletion.
-- [ ] Verify the agreed scope for exporting individual intervals and recaps. The current export provides totals only for activity.
+- [x] Implement separate Calendar and Gmail [consent screens](../frontend/src/Consent.tsx), [system-browser handoff](../backend/native/src/security.rs) on macOS and Windows, and [cancellation that preserves the sample](../frontend/src/ConsentPreview.test.tsx). Browser tests use doubles.
+- [ ] Verify sign-in, consent, cancel and recovery on native hardware with an approved test account using the [live runbook](LIVE_INTEGRATION_RUNBOOK.md#joint-live-verification).
+- [x] On lost Gmail access: preserve calendar result, mark email unknown, offer Reconnect or Finish-calendar-only.
+- [x] Show [dated evidence, missing context and an editable private draft](../frontend/src/Detail.tsx) with no Send action. The [Northwind test](../frontend/src/App.test.tsx) shows Monday replacing Friday.
+- [ ] Verify conflicting live sources and links to the original records. The Google flow currently displays metadata and provider homepages. [Live brief validation](../frontend/src/liveBrief.ts) still takes allowed evidence IDs from the returned brief. Check them against independent retrieval results.
+- [x] Build the [memory dashboard](../frontend/src/Memory.tsx) with confirmed values, scope, editing, Forget and a temporary mode that pauses edits in the current window. [Preview tests](../frontend/src/Memory.test.tsx) cover origin, expiry and suppression of forgotten examples.
+- [ ] Supply origin and expiry for API memories and verify temporary mode across memory retrieval, writes and job history.
+- [x] Export scoped job history, confirm deletion and explain that original Google events and messages remain. Delete local activity intervals and recaps.
+- [x] Export workspace [activity and daily recap totals](../frontend/src/History.tsx). [Panel tests](../frontend/src/ActivityPanel.test.tsx) cover the preview and confirmed deletion.
+- [ ] Export scoped individual activity intervals and recaps.
 
 ### Sprint 5 (Days 22–30) — Measure and harden
-- [x] **#56 (`9631e75`)** — Test keyboard-only Northwind, hidden pet, plain icon and reduced motion (T10), distinguish verified work from capped work (T11) and flag unsupported claims (T12).
 - [ ] Collect ≥200 runs/workflow; report p50/p95 for reaction, durable receipt, first result, completion.
 - [ ] Measure idle CPU over 10 min on reference hardware; repeat accessibility checks on release build.
+- [x] **#56 (`9631e75`)** — Test keyboard-only Northwind, hidden pet, plain icon and reduced motion (T10), distinguish verified work from capped work (T11) and flag unsupported claims (T12).
 - [ ] Moderate 5 sample sessions (what ran, what was read, how to stop, where's the evidence, was anything sent).
 - [ ] Compare pet-mode vs plain-icon-mode on a simulated wrong-recipient case; pause expansion if detection suffers.
 

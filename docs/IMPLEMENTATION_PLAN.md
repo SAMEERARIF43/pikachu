@@ -137,7 +137,7 @@ Keep the v1 offline sample and private-draft workflow usable throughout. Windows
 - [x] A and B signed off on the six `main`-window grants in `workspace.json` from #37 and #49. Developer A verified #54's `test_start.py` on Windows 11 in 0.47s.
 - [x] Verified the #59 client baseline at `03ab684` (321/321 frontend, 47/47 contracts and 31/31 Rust) against Developer A’s report. The #57 review and #60 loopback evidence above cover the simulation only.
 - [x] Track A recorded the [offline route and T08–T12 regression matrix](../history/2027-01-01_track-a-phase5-t08-t12-acceptance.md). These checks cover the client and shared contract boundary.
-- [ ] Close Milestone 3.5. Physical Windows Checks 1–7 on the Dell Inspiron 15 3535 are **PENDING / UNVERIFIED**. Keep Phase 4 live recording off. Track B owns the open `test_voice.py` conflict and backend CI.
+- [ ] Close Milestone 3.5. Physical Windows Checks 1–7 on the Dell Inspiron 15 3535 are **PENDING / UNVERIFIED**. Keep Phase 4 live recording off. The `test_voice.py` conflict was open at `01fd9cc`. [#63](https://github.com/SAMEERARIF43/pikachu/pull/63) later reported a fix. Backend verification stays with Track B.
 
 ### Non-negotiable safety invariants
 

@@ -10,20 +10,23 @@ The baseline is `origin/main` at `01fd9cc`. The [team plan](../docs/TEAM_BUILD_P
 | Sequential command at repository root | Result |
 |---|---|
 | `npm run typecheck` | Exit 0 |
-| `npm run build` | Exit 0. Vite reported a minified JavaScript chunk of 816.04 kB above its 500 kB warning threshold. |
-| `npm test` | 47/47 contracts in 5 files and 335/335 frontend tests in 28 files. The 14 new cases are included. |
+| `npm run build` | Exit 0. Vite reported a minified JavaScript chunk of 816.10 kB above its 500 kB warning threshold. |
+| `npm test` | 47/47 contracts in 5 files and 338/338 frontend tests in 28 files. The 17 new cases are included. |
+
+The follow-up run at 23:01 PKT included two additional T09 cases and one T11 case. The team plan incorporates the overlapping documentation from #63 and its unchanged Ubuntu launcher log. The test base remains `01fd9cc`.
 
 ## Found
 
-Five targeted cases failed on the baseline. The fixes are confined to the simulated client and its controls.
+Five targeted cases failed on the baseline. A follow-up at `e0c5237` also reproduced premature memory deletion confirmation on HTTP 202.
 
 - **Approval changes** — While Web Crypto computed the digest, changing the approval ID, inputs hash or proposed effect could still produce a decision POST to the test server. [Simulation](../frontend/src/simulation.ts) now compares the reviewed request before and after hashing, alongside the existing digest, revision, expiry and Stop checks. No client signing keys or execution path were added.
 - **Payload size** — The [simulation client](../frontend/src/simulationClient.ts) counted UTF-16 code units after loading the response. A valid multibyte response of 8,193 bytes passed the limit. Successful simulation JSON responses now use a bounded byte buffer and strict UTF-8 decoding.
+- **Deletion confirmation** — [Workspace](../frontend/src/workspace.ts) now records a forgotten ID only after the expected HTTP 204. With 200 or 202 the user can still inspect the item and retry. These responses were simulated using the frontend fixtures.
 - **Focus** — Leaving the deletion prompt could strand focus when the focused button disappeared. [The panel](../frontend/src/AgentPanel.tsx) keeps Escape local and returns focus to Refresh previews on cancellation or confirmation.
 
 ### Regression matrix
 
-The following 38 test declarations cover 63 distinct passing cases selected from the full suites. Names preserve the source templates. `%s` and `%i` expand once per fixture. Each row counts test cases, including parameterized ones, without counting each assertion as a separate pass.
+The following 40 test declarations cover 66 distinct passing cases selected from the full suites. Names preserve the source templates. `%s` and `%i` expand once per fixture. Each row counts test cases, including parameterized ones, without counting each assertion as a separate pass.
 
 ### Route order · 2/2 passed
 
@@ -41,13 +44,14 @@ The following 38 test declarations cover 63 distinct passing cases selected from
 | [`packages/contracts/src/agent.test.ts`](../packages/contracts/src/agent.test.ts) | `T08 provenance is data only and decisions cannot grant standing authority` | 1/1 | Rejects source text, preapproval, wildcard decisions and reusable authority. |
 | [`packages/contracts/src/playbook.test.ts`](../packages/contracts/src/playbook.test.ts) | `dry runs cannot claim execution or preapprove edits` | 1/1 | Saving a procedure never grants future authority. |
 
-### T09 · 6/6 passed
+### T09 · 8/8 passed
 
 | File | Test name | Passed | What the fixture verifies |
 |---|---|---:|---|
 | [`frontend/src/Memory.test.tsx`](../frontend/src/Memory.test.tsx) | `T09 forget immediately hides the key and filters the original fixture on a fresh app mount` | 1/1 | Session tombstone contains an ID and time. The value stays absent after remount. |
 | [`frontend/src/Memory.test.tsx`](../frontend/src/Memory.test.tsx) | `T09 fails closed on an unreadable purge record instead of reseeding preview data` | 1/1 | Damaged local deletion evidence blocks fixture recovery. |
 | [`frontend/src/Workspace.test.tsx`](../frontend/src/Workspace.test.tsx) | `T09 adds and edits explicit memory, rolls back a failed delete and blocks stale reappearance` | 1/1 | A failed DELETE restores the row. A confirmed deletion suppresses a stale list. |
+| [`frontend/src/Workspace.test.tsx`](../frontend/src/Workspace.test.tsx) | `T09 keeps memory recoverable after an unconfirmed DELETE (HTTP %i)` | 2/2 | HTTP 200 and 202 restore the item and Edit focus. Retrying with a simulated 204 confirms deletion. |
 | [`frontend/src/Workspace.test.tsx`](../frontend/src/Workspace.test.tsx) | `T09 a fresh workspace rejects a forgotten ID from stale reads and edits after reload` | 1/1 | A new client with session storage cleared filters the deleted ID and rejects a stale edit before PATCH. |
 | [`frontend/src/Simulation.test.tsx`](../frontend/src/Simulation.test.tsx) | `replays the authenticated %s simulation and deletes only the finished preview` | 2/2 | Approve and reject paths require a second explicit deletion click and a simulated 204. |
 
@@ -60,11 +64,12 @@ The following 38 test declarations cover 63 distinct passing cases selected from
 | [`frontend/src/Simulation.test.tsx`](../frontend/src/Simulation.test.tsx) | `T10 Escape and confirmation return focus to preview discovery without dismissing the workspace` | 1/1 | Cancel gets initial focus. Escape and confirmation both restore focus to Refresh previews. |
 | [`frontend/src/Simulation.test.tsx`](../frontend/src/Simulation.test.tsx) | `keeps the keyboard path back to the Stop receipt available after the launcher stops a preview` | 1/1 | Keyboard users can inspect the Stop result from the launcher. |
 
-### T11 · 22/22 passed
+### T11 · 23/23 passed
 
 | File | Test name | Passed | What the fixture verifies |
 |---|---|---:|---|
 | [`frontend/src/runner.test.ts`](../frontend/src/runner.test.ts) | `queues the third job and releases capacity when a slot opens` | 1/1 | Local concurrency is bounded to two active tasks. |
+| [`frontend/src/Simulation.test.tsx`](../frontend/src/Simulation.test.tsx) | `T11 rejects oversized decision JSON before sending a request` | 1/1 | Rejects a decision over 8 KiB before fetch. |
 | [`frontend/src/Simulation.test.tsx`](../frontend/src/Simulation.test.tsx) | `T11 caps the approval response at 8192 UTF-8 bytes including split multibyte text` | 1/1 | Accepts 8,192 bytes and rejects 8,193, even when a code point spans chunks. |
 | [`frontend/src/Simulation.test.tsx`](../frontend/src/Simulation.test.tsx) | `T11 rejects replay over 64 KiB before exposing an approval` | 1/1 | Rejects a large batch of short SSE comments. No approval retrieval. |
 | [`frontend/src/Simulation.test.tsx`](../frontend/src/Simulation.test.tsx) | `T11 a timed-out step replay cannot publish late approvals or prevent Stop` | 1/1 | Replay still pending at 9,999 ms times out at 10,000 ms. Late completion cannot restore approval. |
@@ -106,5 +111,5 @@ The browser observations apply to those four views and six widths. The separate 
 ## Next
 
 - **Developer A** — Physical Windows Checks 1–7 on the Dell Inspiron 15 3535 remain **PENDING / UNVERIFIED**. Start with placement and click-through. Trusted human interaction, platform accessibility including VoiceOver and native tray behavior still require hardware evidence.
-- **Developer B** — Resolve the `backend/api/tests/test_voice.py` conflict and confirm backend CI. No backend tests ran. The T09 tests prove client suppression after reload. Durable deletion on process restart and T11 worker cost and deadline enforcement require backend evidence.
+- **Developer B** — Confirm backend CI. The `backend/api/tests/test_voice.py` conflict was open at `01fd9cc`. [#63](https://github.com/SAMEERARIF43/pikachu/pull/63) subsequently reported a fix at `5bb2aaa`. No backend tests ran in this verification. The T09 tests prove client suppression after reload. Durable deletion on process restart and T11 worker cost and deadline enforcement require backend evidence.
 - **Both** — Close Milestone 3.5 before enabling recording. The route checks call the shared selector with fixtures. No CLI, file, MCP, UIA or vision operation ran. The 503 cases verify the client response, and #60 supplies the actual operator-switch evidence. Complete the [joint candidate checks](../docs/TEAM_BUILD_PLAN.md#6-joint-exit-gates-both-owners-sign-off-together), release reviews and separate execution authorization before any live action.
