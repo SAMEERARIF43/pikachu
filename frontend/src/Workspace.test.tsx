@@ -5,7 +5,7 @@ import { App } from './App'
 import { historyJSON } from './History'
 import { SampleRunner } from './runner'
 import { samples } from './samples'
-import { scopes, type Grant, type Memory, type Service } from './workspace'
+import { Workspace, scopes, type Grant, type Memory, type Service } from './workspace'
 
 const button = (name: string) => screen.getByRole('button', { name })
 const click = (name: string) => fireEvent.click(button(name))
@@ -246,6 +246,25 @@ it('T04 keeps calendar-only partial, exports redacted history and deletes the re
   expect(api.requests()).toContainEqual(['DELETE', '/v1/jobs/' + job.job_id])
   expect(JSON.stringify(localStorage)).not.toContain(job.job_id)
   expect(screen.queryByText('Delete job')).toBeNull()
+})
+
+it('T09 a fresh workspace rejects a forgotten ID from stale reads and edits after reload', async () => {
+  const api = service()
+  const connection = { base: 'http://127.0.0.1:8000', token, scope: 'test' }
+  const signal = new AbortController().signal
+  const item: Memory = { id: 'old', value: 'Three bullets', kind: 'preference' }
+  api.state.rows = [item]
+  const first = new Workspace(connection)
+  expect(await first.memories(signal)).toEqual([item])
+  expect(await first.forget(item, signal)).toBe(true)
+  sessionStorage.clear()
+  const next = new Workspace(connection)
+  expect(await next.memories(signal)).toEqual([])
+  await expect(next.save({ value: 'Change', kind: item.kind }, signal, item.id)).rejects.toThrow('Stale memory')
+  expect(api.requests()).toEqual([
+    ['GET', '/v1/memory'], ['DELETE', '/v1/memory/old'], ['GET', '/v1/memory'],
+  ])
+  expect(JSON.stringify(localStorage)).not.toContain(item.value)
 })
 
 it('T09 adds and edits explicit memory, rolls back a failed delete and blocks stale reappearance', async () => {

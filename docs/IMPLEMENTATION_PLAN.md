@@ -71,6 +71,8 @@ Begin consent, signing, provider data review and threat modeling in parallel wit
 
 Run the PRD section 24 scenarios. Measure time to feedback, durable receipt, first evidence and completion separately. Record cost per successful brief, citation errors, recovery failures and user feedback. Test signed installation and rollback on the agreed hardware.
 
+- [x] **Track A · Sprint 5 UI** — [#56](https://github.com/SAMEERARIF43/pikachu/pull/56) (`9631e75`) covers T10 keyboard-only Northwind, hidden pet, plain icon and reduced motion, T11 separation of verified work from limits and T12 disclosure of unsupported claims. VoiceOver, hardware measurements and the joint release tests remain open.
+
 **Release owner** — Record pass or fail against the PRD targets, unresolved limitations, spending limits, incident owner and rollback results before inviting users. Voice and desktop automation are planned below for v2. Pilot readiness still depends on recorded release-gate results.
 
 ## Pebble v2: Local Always-On Desktop Companion
@@ -119,11 +121,23 @@ Keep the v1 offline sample and private-draft workflow usable throughout. Windows
 
 ### Phase 5 — General Local Task Agent (“Do Any Work Asked”)
 
-**Developer B checkpoint · 2026-12-31.** [M1 and M4 backend evidence](../history/2026-12-31_track-b-phase5-preview.md) covers a signed, authenticated Northwind simulation and durable Stop recovery. The [API guide](../backend/api/src/README.md#phase-5-northwind-simulation) describes its separate step feed and recovery controls. Live execution stays disabled. Desktop integration, trusted human interaction, release reviews and physical verification remain open.
+**Simulation checkpoint · 2027-01-01.** Phase 5 live execution remains **DISABLED**. The [joint review of six main-window permissions](TEAM_BUILD_PLAN.md#completed-reviews) covers inspection and Stop handling only. Physical Windows checks, trusted human interaction, release review and explicit joint authorization for execution remain open.
+
+- [x] Developer A reviewed [#57](https://github.com/SAMEERARIF43/pikachu/pull/57) (`e606d59`). [M1 and M4](../history/2026-12-31_track-b-phase5-preview.md) cover signed Northwind proposals and durable Stop recovery for simulation.
+- [x] [#59](https://github.com/SAMEERARIF43/pikachu/pull/59) (`03ab684`) connects the authenticated simulation client to the [separate step feed and recovery controls](../backend/api/src/README.md#phase-5-northwind-simulation). The local demo remains independent.
+- [x] [#60](https://github.com/SAMEERARIF43/pikachu/pull/60) (`01fd9cc`) records the [real client-to-FastAPI loopback run](../history/2027-01-01_track-a-phase5-loopback-03ab684.md) on `03ab684`. All 23 checks passed across 69 HTTP responses. **GO for simulation integration only.**
 
 - **Scope and dependency** — `packages/contracts/`, `backend/api/`, `backend/native/` and `frontend/`. Depends on the verified queue, Playbooks, UIA and native stop controls. Review shared tool and approval schemas before implementation.
 - **Deliverables** — Route supported work first to structured, CLI, file or MCP tools with explicit permissions, then to Windows UIA, then to an opt-in local vision fallback for eligible visible surfaces. Stream ordered live steps through floating Pebble and keep **Stop/Kill** visible throughout execution. When the pet is hidden, expose the same stop control in the workspace and tray. Route unsupported or ambiguous work to a user decision.
 - **Acceptance** — Use offline fixtures to prove route order and explicit failure when a surface is blocked. Test prompt-injection resistance on screen, email and web inputs. Verify approvals are bound to the exact proposed action, cancellation fences queued and late steps, and replay cannot duplicate an action. Exercise the job stop and the operator kill switch independently. Record T08–T12 regression results.
+
+#### Developer A checkpoint · 2027-01-01
+
+- [x] [#56](https://github.com/SAMEERARIF43/pikachu/pull/56) (`9631e75`) delivered Sprint 5 accessibility and limit and claim disclosures for T10–T12.
+- [x] A and B signed off on the six `main`-window grants in `workspace.json` from #37 and #49. Developer A verified #54's `test_start.py` on Windows 11 in 0.47s.
+- [x] Verified the #59 client baseline at `03ab684` (321/321 frontend, 47/47 contracts and 31/31 Rust) against Developer A’s report. The #57 review and #60 loopback evidence above cover the simulation only.
+- [x] Track A recorded the [offline route and T08–T12 regression matrix](../history/2027-01-01_track-a-phase5-t08-t12-acceptance.md). These checks cover the client and shared contract boundary.
+- [ ] Close Milestone 3.5. Physical Windows Checks 1–7 on the Dell Inspiron 15 3535 are **PENDING / UNVERIFIED**. Keep Phase 4 live recording off. Track B owns the open `test_voice.py` conflict and backend CI.
 
 ### Non-negotiable safety invariants
 
