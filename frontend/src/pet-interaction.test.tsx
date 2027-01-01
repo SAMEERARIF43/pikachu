@@ -83,17 +83,17 @@ it('distinguishes a native drag from a click and opens the panel on the next cli
   render(<FloatingPet />)
   const pet = button('Open Pebble')
   pet.setPointerCapture = vi.fn()
-  const down = { pointerId: 1, buttons: 1, screenX: 100, screenY: 75 }
+  const down = { pointerId: 1, buttons: 1, clientX: 100, clientY: 75 }
   fireEvent.pointerDown(pet, down)
-  fireEvent.pointerMove(pet, { ...down, screenX: 120 })
-  fireEvent.pointerUp(pet, { ...down, buttons: 0, screenX: 120 })
+  fireEvent.pointerMove(pet, { ...down, clientX: 120 })
+  fireEvent.pointerUp(pet, { ...down, buttons: 0, clientX: 120 })
   fireEvent.click(pet)
   expect(bridge.startDragging).toHaveBeenCalledTimes(1)
   expect(invoke).not.toHaveBeenCalledWith('launch')
 
   fireEvent.pointerDown(pet, down)
-  fireEvent.pointerMove(pet, { ...down, screenX: 101 })
-  fireEvent.pointerUp(pet, { ...down, buttons: 0, screenX: 101 })
+  fireEvent.pointerMove(pet, { ...down, clientX: 101 })
+  fireEvent.pointerUp(pet, { ...down, buttons: 0, clientX: 101 })
   fireEvent.click(pet)
   expect(bridge.startDragging).toHaveBeenCalledTimes(1)
   expect(invoke).toHaveBeenCalledWith('launch')
@@ -103,14 +103,50 @@ it('ignores secondary-button movement and cancels an interrupted primary gesture
   render(<FloatingPet />)
   const pet = button('Open Pebble')
   pet.setPointerCapture = vi.fn()
-  fireEvent.pointerDown(pet, { pointerId: 1, button: 2, buttons: 2, screenX: 30 })
-  fireEvent.pointerMove(pet, { pointerId: 1, buttons: 2, screenX: 80 })
-  fireEvent.pointerUp(pet, { pointerId: 1, button: 2, buttons: 0, screenX: 80 })
-  fireEvent.pointerDown(pet, { pointerId: 2, button: 0, buttons: 1, screenX: 30 })
+  fireEvent.pointerDown(pet, { pointerId: 1, button: 2, buttons: 2, clientX: 30 })
+  fireEvent.pointerMove(pet, { pointerId: 1, buttons: 2, clientX: 80 })
+  fireEvent.pointerUp(pet, { pointerId: 1, button: 2, buttons: 0, clientX: 80 })
+  fireEvent.pointerDown(pet, { pointerId: 2, button: 0, buttons: 1, clientX: 30 })
   fireEvent.pointerCancel(pet, { pointerId: 2 })
-  fireEvent.pointerMove(pet, { pointerId: 2, buttons: 1, screenX: 80 })
+  fireEvent.pointerMove(pet, { pointerId: 2, buttons: 1, clientX: 80 })
   expect(bridge.startDragging).not.toHaveBeenCalled()
   expect(invoke).not.toHaveBeenCalledWith('launch')
+})
+
+it('accepts a second drag or click when GTK consumed the previous pointer release', () => {
+  render(<FloatingPet />)
+  const pet = button('Open Pebble')
+  const press = { button: 0, buttons: 1, clientX: 40, clientY: 40 }
+  fireEvent.pointerDown(pet, { ...press, pointerId: 1 })
+  fireEvent.mouseDown(pet, press)
+  fireEvent.pointerMove(pet, { ...press, pointerId: 1, clientX: 60 })
+  fireEvent.mouseMove(pet, { ...press, clientX: 60 })
+  expect(bridge.startDragging).toHaveBeenCalledTimes(1)
+
+  fireEvent.mouseDown(pet, press)
+  fireEvent.mouseMove(pet, { ...press, clientY: 65 })
+  fireEvent.mouseUp(pet)
+  fireEvent.click(pet)
+  expect(bridge.startDragging).toHaveBeenCalledTimes(2)
+  expect(invoke).not.toHaveBeenCalledWith('launch')
+
+  fireEvent.mouseDown(pet, press)
+  fireEvent.mouseUp(pet)
+  fireEvent.click(pet)
+  expect(invoke).toHaveBeenCalledWith('launch')
+})
+
+it('only moves for the pressed pointer with the primary button still down', () => {
+  render(<FloatingPet />)
+  const pet = button('Open Pebble')
+  const down = { pointerId: 3, button: 0, buttons: 1, clientX: 20 }
+  fireEvent.pointerDown(pet, down)
+  fireEvent.pointerMove(pet, { ...down, pointerId: 4, clientX: 80 })
+  fireEvent.pointerMove(pet, { ...down, buttons: 2, clientX: 80 })
+  fireEvent.pointerMove(pet, { ...down, clientX: 24 })
+  expect(bridge.startDragging).not.toHaveBeenCalled()
+  fireEvent.pointerMove(pet, { ...down, clientX: 25 })
+  expect(bridge.startDragging).toHaveBeenCalledTimes(1)
 })
 
 it('dismisses only the panel and can run the offline sample when reopened', async () => {

@@ -71,6 +71,14 @@ export function useDesktop(
   }, [prefs])
   const { size, hidden, onTop } = prefs
   useEffect(() => {
+    if (!isTauri()) return
+    // A desktop launch can restore a hidden pet during the first configuration.
+    const unlisten = listen<string>('panel', (e) => callback.current(e.payload))
+    return () => {
+      void unlisten.then((remove) => remove())
+    }
+  }, [])
+  useEffect(() => {
     if (isTauri())
       void invoke<boolean>('configure_pet', {
         size,
@@ -82,13 +90,6 @@ export function useDesktop(
         })
         .catch(() => setError('Could not update the floating pet.'))
   }, [size, hidden, onTop])
-  useEffect(() => {
-    if (!isTauri()) return
-    const unlisten = listen<string>('panel', (e) => callback.current(e.payload))
-    return () => {
-      void unlisten.then((remove) => remove())
-    }
-  }, [])
   useEffect(() => {
     if (!isTauri()) return
     const send = () => emitTo('pet', 'appearance', { prefs, pose, pet })
@@ -111,8 +112,20 @@ export function FloatingPet() {
       pet: [...pack, ...readLibrary()].find((p) => p.id === prefs.petId) ?? pebble,
     }
   })
-  const start = useRef<[number, number] | null>(null)
+  const start = useRef<{ id?: number; x: number; y: number } | null>(null)
   const dragging = useRef(false)
+  function move(e: React.MouseEvent<HTMLButtonElement>, id?: number) {
+    const press = start.current
+    if (!press || press.id !== id || !(e.buttons & 1) || !isTauri()) return
+    if (Math.hypot(e.clientX - press.x, e.clientY - press.y) <= 4) return
+    start.current = null
+    dragging.current = true
+    if (id !== undefined && e.currentTarget.hasPointerCapture?.(id))
+      e.currentTarget.releasePointerCapture(id)
+    void getCurrentWindow().startDragging().catch(() => {
+      console.warn('Could not start the companion drag.')
+    })
+  }
   const surface = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const root = surface.current
@@ -155,25 +168,28 @@ export function FloatingPet() {
         onPointerDown={(e) => {
           if (e.button !== 0) return
           dragging.current = false
-          start.current = [e.screenX, e.screenY]
-          e.currentTarget.setPointerCapture(e.pointerId)
+          start.current = { id: e.pointerId, x: e.clientX, y: e.clientY }
+          e.currentTarget.setPointerCapture?.(e.pointerId)
         }}
-        onPointerMove={(e) => {
-          if (!start.current || !e.buttons || !isTauri()) return
-          const [x, y] = start.current
-          if (Math.hypot(e.screenX - x, e.screenY - y) > 4) {
-            start.current = null
-            dragging.current = true
-            if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
-            void getCurrentWindow().startDragging().catch(() => { dragging.current = false })
-          }
+        onPointerMove={(e) => move(e, e.pointerId)}
+        onMouseDown={(e) => {
+          // GTK can consume the release of a native drag. WebKit then sends
+          // a mouse press without a new pointerdown on the next gesture.
+          if (e.button !== 0 || start.current) return
+          dragging.current = false
+          start.current = { x: e.clientX, y: e.clientY }
         }}
-        onPointerCancel={() => {
+        onMouseMove={(e) => move(e)}
+        onMouseUp={() => {
+          start.current = null
+        }}
+        onPointerCancel={(e) => {
+          if (start.current && start.current.id !== e.pointerId) return
           dragging.current = true
           start.current = null
         }}
-        onPointerUp={() => {
-          start.current = null
+        onPointerUp={(e) => {
+          if (start.current?.id === e.pointerId) start.current = null
         }}
         onClick={() => {
           if (!dragging.current && isTauri()) void invoke('launch')

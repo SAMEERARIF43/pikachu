@@ -26,6 +26,14 @@ beforeEach(() => {
   native.invoke.mockReset().mockResolvedValue(false)
 })
 
+it('restores a hidden pet from the desktop without completing onboarding', () => {
+  localStorage.setItem('pebble.preferences', JSON.stringify({ hidden: true, size: 'small' }))
+  render(<App />)
+  act(() => native.panel({ payload: 'show-pet' }))
+  expect(readPrefs()).toMatchObject({ hidden: false, ready: false, size: 'small' })
+  expect(screen.getByRole('button', { name: 'Try sample' })).toBeVisible()
+})
+
 it('keeps the current workspace and job when the pet is removed and restored', () => {
   const runner = new SampleRunner({ instant: true })
   render(<App runner={runner} />)

@@ -303,7 +303,7 @@ export function App({ runner: local = builtin }: { runner?: SampleRunner }) {
     if (action === 'visibility') set((old) => ({ ...old, hidden: !old.hidden }))
     if (action === 'hide') set((old) => ({ ...old, hidden: true }))
     if (action === 'hide-pet') patch({ hidden: true })
-    if (action === 'show-pet') patch({ hidden: false, ready: true })
+    if (action === 'show-pet') patch({ hidden: false })
     if (action === 'plain') set((old) => ({ ...old, plain: !old.plain }))
     if (action === 'active') activity('Active')
     if (action === 'launcher') launcher()

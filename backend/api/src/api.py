@@ -177,10 +177,11 @@ def create_app(
 
     @app.middleware("http")
     async def authenticate(request: Request, call_next):
+        request.state.received_at = time.monotonic()
         request.state.request_id = uid()
         marker = request_id.set(request.state.request_id)
         timeout = bound("PEBBLE_API_TIMEOUT_SECONDS")
-        deadline_marker = request_deadline.set(time.monotonic() + timeout)
+        deadline_marker = request_deadline.set(request.state.received_at + timeout)
         try:
             scheme, _, token = request.headers.get("authorization", "").partition(" ")
             owner = accounts.get(token) if scheme.lower() == "bearer" and token else None
@@ -235,8 +236,6 @@ def create_app(
             }.get(getattr(request.scope.get("route"), "name", None))
             if event_name and response.status_code < 400:
                 audit(event_name, owner=getattr(request.state, "owner", None))
-                if event_name == "activity.settings":
-                    await run_in_threadpool(app.state.voice.privacy_changed, owner)
                 if event_name in ("activity.settings", "activity.delete"):
                     await run_in_threadpool(app.state.invalidate_recordings, owner)
         finally:
