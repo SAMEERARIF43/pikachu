@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { useTrayStop } from './trayStop'
 import { CircleStop, ShieldCheck } from 'lucide-react'
@@ -165,6 +165,11 @@ const labels: Record<string, string> = {
 
 function SimulationControls({ api }: { api: Simulation }) {
   const [confirm, setConfirm] = useState(false)
+  const refresh = useRef<HTMLButtonElement>(null)
+  function dismissDeletion() {
+    setConfirm(false)
+    refresh.current?.focus()
+  }
   const { run, jobs, offset } = api
   const finished = run && ['stopped', 'completed'].includes(run.job.state)
   return (
@@ -185,11 +190,14 @@ function SimulationControls({ api }: { api: Simulation }) {
       </div>
       {confirm && finished && (
         <div className="buttons" onKeyDown={(e) => {
-          if (e.key === 'Escape') setConfirm(false)
+          if (e.key === 'Escape') {
+            e.stopPropagation()
+            dismissDeletion()
+          }
         }}>
           Delete this preview, its steps and approvals?
-          <button autoFocus onClick={() => setConfirm(false)}>Cancel</button>
-          <button onClick={() => { setConfirm(false); api.deleteFinished() }}>Confirm deletion</button>
+          <button autoFocus onClick={dismissDeletion}>Cancel</button>
+          <button onClick={() => { dismissDeletion(); api.deleteFinished() }}>Confirm deletion</button>
         </div>
       )}
       <p role="status" aria-live="polite">
@@ -197,7 +205,7 @@ function SimulationControls({ api }: { api: Simulation }) {
       </p>
       <section className="simulation-list" aria-label="API preview history">
         <div className="buttons">
-          <button onClick={() => api.discover()}>Refresh previews</button>
+          <button ref={refresh} onClick={() => api.discover()}>Refresh previews</button>
           {offset > 0 && <button onClick={() => api.discover(offset - pageSize)}>Newer</button>}
           {jobs.length === pageSize && <button onClick={() => api.discover(offset + pageSize)}>Older</button>}
         </div>

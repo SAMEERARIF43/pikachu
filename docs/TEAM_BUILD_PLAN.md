@@ -6,6 +6,12 @@
 
 ## Live status
 
+**Developer A · 2027-01-01 · [#60](https://github.com/SAMEERARIF43/pikachu/pull/60) (`01fd9cc`).** GO for authenticated Northwind simulation only. Phase 5 live execution remains **DISABLED**.
+
+**PR #59 automated baseline** (`03ab684`) — Developer A reported 321/321 frontend, 47/47 contract and 31/31 Rust tests. [PR #60 loopback evidence](../history/2027-01-01_track-a-phase5-loopback-03ab684.md) records 23/23 checks over 69 HTTP responses from the real client against local FastAPI at that build. The run exercised transport and validators, without React, Tauri or physical hardware.
+
+**Physical Windows Checks 1–7 · Dell Inspiron 15 3535 · PENDING / UNVERIFIED.** Begin with placement and click-through in the [hardware checklist](../history/2026-12-30_track-a-windows-verification-a996b65.md#physical-windows-run). Use a pinned build that includes #51 (`1d043e8`).
+
 **Implemented** means code exists with component tests. **Integrated** requires the real user flow across the relevant layers. **Hardware-verified** requires a recorded run on a named target OS and device. Mocked IPC, browser previews and compilation alone cannot establish native behavior.
 
 **2027-01-01 · [Integration Milestone 3.5](#integration-milestone-35) is open.** On the integration branch combining `c1b1976` and `01fd9cc`, 4 of 10 groups are checked. The six open groups cover companion hardware, Windows capture policy, activity accuracy, retention settings, offline voice and the joint end-to-end run. The [pilot gates](#6-joint-exit-gates-both-owners-sign-off-together) remain open.
@@ -31,6 +37,9 @@
 
 ### Pending Developer B and joint sign-off
 
+The [completed reviews](#completed-reviews) cover the written sign-off in the Developer A item below. Only the physical Windows checks remain in that item. The desktop transport passed for simulation. Its release-candidate checks remain open.
+
+- [ ] **Track B verification** — The voice-test conflict was open at `01fd9cc`. [#63](https://github.com/SAMEERARIF43/pikachu/pull/63) subsequently reported a fix. Track B owns backend CI confirmation.
 - [x] **Developer B · M1 simulation** — Verify the pinned Ed25519 signature, exact server proposal, account, owner, revision and ten-minute lifetime before a decision. [Backend checks](../history/2026-12-31_track-b-phase5-preview.md)
 - [x] **Developer B · M4 simulation** — Exercise atomic consumption, durable Stop, lost acknowledgement, rollback and second-client step replay on a file-backed SQLite WAL ledger. No tool dispatch.
 - [x] **Developer B · Windows startup test** — [#54](https://github.com/SAMEERARIF43/pikachu/pull/54) invokes Bash explicitly in [test_start.py](../backend/api/tests/test_start.py). The [isolated Windows CI test](https://github.com/SAMEERARIF43/pikachu/actions/runs/52815834420/job/163488886941) passed at `d5a8927` according to the backend report above.
@@ -50,7 +59,7 @@ A small desktop companion ("the pet") that lives on screen, tracks permitted use
 
 | Owner | Owns | Branch prefix |
 |---|---|---|
-| **Developer A** | `frontend/` and `backend/native/` — React, Tauri/Rust, pet controls, Windows activity and AFK watcher, microphone controls and future UIA recorder | `feat/track-a-...` |
+| **Developer A** | `frontend/` and `backend/native/` — React, Tauri/Rust, pet controls, Windows activity and AFK watcher, microphone controls and read-only UIA capture | `feat/track-a-...` |
 | **Developer B** | `backend/api/` — FastAPI, single authoritative authenticated SQLite WAL ledger, worker, integrations, coaching, offline voice runtime, Playbook compiler/resolver and approval enforcement | `feat/track-b-...` |
 | **Both** | Jointly review `packages/contracts/`, `docs/PRD.md` and native capabilities in `backend/native/capabilities/`. Both owners sign off before consumers adopt a schema or permission change. | Shared PR |
 
@@ -67,6 +76,16 @@ Reuse working features. The sprint lists below retain the v1 pilot checks. Check
 ---
 
 ## 3. Developer A — Frontend / Native Desktop / UX
+
+### Completed reviews
+
+- [x] **Joint A+B capability sign-off** — Developer A confirmed in writing at `e606d59`. Developer B signed off on [#37](https://github.com/SAMEERARIF43/pikachu/pull/37#pullrequestreview-6533614904) and [#49](https://github.com/SAMEERARIF43/pikachu/pull/49#issuecomment-8231016287). The six grants added by these PRs in `workspace.json` apply only to the `main` window. The floating companion receives none of them.
+  - #37 (`1d4a3ee`) — `allow-teach-start`, `allow-teach-stop`, `allow-teach-capture`, `allow-resolve-semantic-target`.
+  - #49 (`a996b65`) — `allow-stop-status`, `allow-acknowledge-stop`.
+- [x] **Windows startup** — [#54](https://github.com/SAMEERARIF43/pikachu/pull/54) (`6221ea4`) invokes Bash explicitly. [Windows CI](https://github.com/SAMEERARIF43/pikachu/actions/runs/52815834420/job/163488886941) passed. Developer A also verified `tests/test_start.py` on Windows 11 in 0.47s.
+- [x] **Developer A review of [#57](https://github.com/SAMEERARIF43/pikachu/pull/57) (`e606d59`)** — All 26 files stayed outside Track A and shared paths. Review covered mismatched keys, digest and ten-minute expiry checks, the operator kill switch and inert `blocked` / `stopped` outcomes.
+
+- [x] **Desktop implementation** — #20 and #28 delivered the dual windows, draggable placement, hide and restore controls and tray. The remaining window checks require native testing.
 
 ### Sprint 3 (Days 8–14) — Close the desktop shell
 - [x] Verify the [Ubuntu launcher and repeated drag](../history/2026-12-31_ubuntu-drag-launcher.md) on Xvfb with Fluxbox. Click, hide, reopen and restart preserved the final position. Physical GNOME and multi-display checks remain open.
@@ -96,11 +115,13 @@ Reuse working features. The sprint lists below retain the v1 pilot checks. Check
 - [x] Implement [p50/p95 diagnostics](../frontend/src/benchmarks.ts) and [test aggregate export](../frontend/src/Diagnostics.test.tsx) with missing milestones and private data excluded.
 - [ ] Collect ≥200 runs/workflow; report p50/p95 for reaction, durable receipt, first result, completion.
 - [ ] Measure idle CPU over 10 min on reference hardware; repeat accessibility checks on release build.
+- [x] **#56 (`9631e75`)** — Test keyboard-only Northwind, hidden pet, plain icon and reduced motion (T10), distinguish verified work from capped work (T11) and flag unsupported claims (T12).
 - [ ] Moderate 5 sample sessions (what ran, what was read, how to stop, where's the evidence, was anything sent).
 - [ ] Compare pet-mode vs plain-icon-mode on a simulated wrong-recipient case; pause expansion if detection suffers.
 
 ### Pet interaction panel (ongoing, feeds into above)
-- [ ] Compact panel on click: chat input, current activity, recent feedback, active tasks, daily summary, settings, pause/resume, close/minimize. Keep it compact — not a dashboard.
+- [x] Open the compact launcher from Pebble with command input, activity, feedback, tasks, summary, settings, privacy controls and workspace handoff (#34–#35).
+- [ ] Verify compact controls, close/minimize and focus behavior in the native session.
 
 ---
 
@@ -171,11 +192,14 @@ Close these checks before enabling live demonstration recording. Synthetic contr
 
 ### Phase 5 · General Local Task Agent
 
+- [x] **A · Offline acceptance** — [Record the routing and T08–T12 matrix](../history/2027-01-01_track-a-phase5-t08-t12-acceptance.md) for the simulation client, including prompt injection, stale data, keyboard safety, resource limits and approval binding.
+
 - [x] **Both · Contracts** — Review the Phase 5 step, approval and Stop contracts in [#39](https://github.com/SAMEERARIF43/pikachu/pull/39#pullrequestreview-6544743897).
 - [x] **A · Simulation** — Test the [Northwind approval preview and Stop controls](../frontend/src/AgentPanel.test.tsx), including stale decisions, missed tray signals and recovery after an acknowledgement timeout. The client rechecks status without resending the acknowledgement. The preview cannot execute actions.
 - [ ] **Both · Integration** — Review the [#42 follow-up](https://github.com/SAMEERARIF43/pikachu/pull/42), align command keys across clients and verify Stop replay for a second client after reconnect.
 - [ ] **B** — Route permissioned structured CLI/file/MCP tools → Windows UIA → opt-in local vision on eligible task surfaces only. Treat screen, email, web and vision text as untrusted data. Enforce one-click human approval bound to the exact target, inputs, effect and job revision for every permitted external send, payment, credential/security change or destructive file/system action. Reject stale approvals, replays and excluded actions.
-- [ ] **A** — Show the proposed effect before approval and stream confirmed steps. Keep Stop/Kill always visible during work and accessible from the workspace and tray when hidden.
+- [x] **A · Simulation** — Show the proposed effect and confirmed steps. Keep Stop/Kill available during the preview. [#59](https://github.com/SAMEERARIF43/pikachu/pull/59) wires the authenticated client and [#60](https://github.com/SAMEERARIF43/pikachu/pull/60) verifies it over loopback, including Stop retry and restricted servers.
+- [ ] **A · Hardware** — Verify Stop/Kill from the workspace, compact launcher and tray with the workspace visible and hidden, including reload and fresh consent (Checks 4–7).
 - [ ] **Both** — Test prompt injection, changed intent, stop during disconnection, duplicate delivery and the independent operator kill switch. Re-run T08–T12.
 
 ### Post-Milestone 3.5 backlog

@@ -248,10 +248,13 @@ export class Simulation {
     const { job, events } = run
     this.run = { job, events, busy: true }
     void this.operation(async (signal) => {
+      // Web Crypto yields. Never submit a different proposal from the one hashed.
+      const reviewed = JSON.stringify(request)
       const digest = await computeApprovalDigest(request)
       if (signal.aborted) return
       const now = Date.now()
-      if (digest !== this.digest || !this.safe || permit !== this.agent.watcherPermit() ||
+      if (digest !== this.digest || JSON.stringify(request) !== reviewed ||
+          !this.safe || permit !== this.agent.watcherPermit() ||
           !canDecide(job, request, now)) throw Error('Approval changed')
       const receipt = await this.runner.workspace.decision({
         approval_id: request.approval_id, job_id: job.job_id, job_revision: job.version,

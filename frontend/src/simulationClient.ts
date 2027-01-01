@@ -26,10 +26,22 @@ export function previewJob(data: unknown, expected?: string) {
 }
 
 async function read(response: Response, status = 200) {
-  if (response.status !== status) throw Error('Unexpected status')
-  const raw = await response.text()
-  if (raw.length > 8192) throw Error('Oversized simulation response')
-  return parseCanonicalJson(raw)
+  if (response.status !== status || !response.body) throw Error('Unexpected simulation response')
+  const reader = response.body.getReader()
+  const bytes = new Uint8Array(8192)
+  let used = 0
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      if (used + value.byteLength > bytes.length) throw Error('Oversized simulation response')
+      bytes.set(value, used)
+      used += value.byteLength
+    }
+  } finally {
+    void reader.cancel().catch(() => {})
+  }
+  return parseCanonicalJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, used)))
 }
 
 // The shared state machine also supports execution. This client accepts only
