@@ -34,6 +34,7 @@ class ProviderLogFilter(logging.Filter):
 
 
 logging.getLogger("httpx").addFilter(ProviderLogFilter())
+logging.getLogger("httpx2").addFilter(ProviderLogFilter())
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
