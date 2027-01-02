@@ -21,6 +21,11 @@ from .voice_models import FRAME_BYTES, valid_score
 MAX_BLOCKS = 63
 CLOSE_WAIT_SECONDS = 0.5
 
+# V3 pre-roll buffering: keep the last N frames before speech starts so the
+# utterance beginning is not clipped. 3 blocks ≈ 480 ms of pre-roll audio.
+PRE_ROLL_BLOCKS = 3
+PRE_ROLL_BYTES = PRE_ROLL_BLOCKS * FRAME_BYTES
+
 # V2 voice state machine states.
 # A wake event alone never creates a job; a job is only submitted after
 # transcript validation at the commit boundary.
@@ -122,6 +127,7 @@ class Voice:
         self.startup_done = Event()
         self.startup_done.set()
         self.closing = False
+        self.pre_roll: bytearray = bytearray()
 
     def status(self, owner):
         with self.lock:
@@ -329,6 +335,13 @@ class Voice:
                     raise ValueError("Invalid microphone block size")
                 self.frame = frame
                 waiting = self.state == LISTENING
+                # Maintain pre-roll buffer while listening for wake.
+                # Frames are evicted oldest-first; only speech-triggered
+                # capture consumes them.
+                if waiting:
+                    self.pre_roll.extend(frame)
+                    if len(self.pre_roll) > PRE_ROLL_BYTES:
+                        del self.pre_roll[: len(self.pre_roll) - PRE_ROLL_BYTES]
             require_enabled()
             result = devices.wake(frame) if waiting else devices.speech(frame)
             with self.lock:
@@ -365,6 +378,10 @@ class Voice:
         if self.voiced < 2:
             self.reset()
             return None
+        # Prepend pre-roll audio so the utterance beginning is not clipped.
+        if self.pre_roll:
+            self.audio = bytearray(self.pre_roll) + self.audio
+            self.pre_roll = bytearray()
         self.state = CAPTURING
         return self.audio
 
@@ -399,6 +416,8 @@ class Voice:
     def reset(self):
         wipe(self.audio)
         self.audio = bytearray()
+        wipe(self.pre_roll)
+        self.pre_roll = bytearray()
         self.state = LISTENING
 
     def process(self, devices, audio):

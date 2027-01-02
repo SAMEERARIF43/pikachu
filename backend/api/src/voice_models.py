@@ -240,12 +240,12 @@ class SileroVadOnnx:
         self.h = np.zeros((2, 1, 64), dtype=np.float32)
         self.c = np.zeros((2, 1, 64), dtype=np.float32)
 
-    def __call__(self, frame, sample_rate=None):
-        """Return True if speech is detected in the frame."""
+    def probability(self, frame, sample_rate=None):
+        """Return mean speech probability (0.0–1.0) across the frame's 1024-sample windows."""
         if sample_rate is None:
             sample_rate = self.sample_rate
         view = memoryview(frame)
-        voiced = 0
+        scores = []
         for i in range(0, len(frame), 1024):
             chunk = np.frombuffer(view[i : i + 1024], dtype="<i2").astype(np.float32) / 32768
             chunk = chunk.reshape(1, -1)
@@ -260,14 +260,18 @@ class SileroVadOnnx:
                     },
                 )
             except Exception:  # noqa: BLE001 - redact inference errors
-                return voiced >= 2
+                scores.append(0.0)
+                continue
             output = outputs[0]
             self.h = outputs[1]
             self.c = outputs[2]
             score = float(output.flat[0]) if hasattr(output, "flat") else float(output[0][0])
-            if score >= self.threshold:
-                voiced += 1
-        return voiced >= 2
+            scores.append(max(0.0, min(1.0, score)))
+        return sum(scores) / len(scores) if scores else 0.0
+
+    def __call__(self, frame, sample_rate=None):
+        """Return True if speech is detected in the frame."""
+        return self.probability(frame, sample_rate) >= self.threshold
 
 
 @dataclass
