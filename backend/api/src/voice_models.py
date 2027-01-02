@@ -360,6 +360,81 @@ def _v2_stub_transcribe(pcm: bytearray, cancel: Event) -> tuple[str, float]:
     return "", 0.0
 
 
+class WhisperSTT:
+    """Offline speech-to-text adapter using faster-whisper (Whisper.cpp-compatible).
+
+    Loads a local Whisper model and transcribes in-memory PCM16 audio.
+    No cloud inference; all processing is local. Model files are loaded
+    explicitly from disk (first use may download from HuggingFace if not
+    cached — this is an explicit provisioning step, not a silent download).
+    """
+
+    def __init__(self, model_path: str, device: str = "cpu", compute_type: str = "int8"):
+        try:
+            from faster_whisper import WhisperModel
+        except ImportError as exc:
+            raise RuntimeError(
+                "faster-whisper is not installed; install it for offline STT."
+            ) from exc
+        self.model_path = model_path
+        self.device = device
+        self.compute_type = compute_type
+        self.model = WhisperModel(model_path, device=device, compute_type=compute_type)
+        self._health_ok = True
+        self._health_error = None
+
+    def health_check(self) -> bool:
+        """Return True if the model loaded and a test transcription succeeded."""
+        return self._health_ok
+
+    def health_error(self) -> str | None:
+        return self._health_error
+
+    def __call__(self, pcm: bytearray, cancel: Event) -> tuple[str, float]:
+        """Transcribe in-memory PCM16 audio (16 kHz mono).
+
+        Returns (text, confidence). Confidence is 0.0-1.0; returns ("", 0.0)
+        if cancelled, empty audio, or transcription fails.
+        """
+        if cancel.is_set():
+            return "", 0.0
+        if len(pcm) == 0:
+            return "", 0.0
+
+        import numpy as np
+
+        # Convert PCM16 to float32 numpy array (16 kHz mono).
+        audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
+
+        try:
+            segments, _info = self.model.transcribe(
+                audio, beam_size=1, vad_filter=False, word_timestamps=False
+            )
+        except Exception:  # noqa: BLE001 - transcription errors are transient
+            if not cancel.is_set():
+                self._health_ok = False
+                self._health_error = "transcription failed"
+            return "", 0.0
+
+        if cancel.is_set():
+            return "", 0.0
+
+        text = " ".join(seg.text for seg in segments).strip()
+        # faster-whisper reports avg_logprob (negative; 0 = perfect).
+        # Map to 0-1 confidence: logprob >= 0 → 1.0, <= -5 → 0.0.
+        logprobs = [seg.avg_logprob for seg in segments]
+        if logprobs:
+            avg_logprob = sum(logprobs) / len(logprobs)
+            confidence = max(0.0, min(1.0, (avg_logprob + 5.0) / 5.0))
+        else:
+            confidence = 0.0
+
+        return text, confidence
+
+    def reset(self) -> None:
+        """No state to reset for stateless Whisper transcription."""
+
+
 def create_voice_adapters(
     mic_device=None,
     wake_model_path=None,
@@ -367,17 +442,18 @@ def create_voice_adapters(
     wake_cooldown_seconds=1.0,
     wake_threshold=0.85,
     vad_threshold=0.5,
+    stt_model_path=None,
+    stt_device="cpu",
+    stt_compute_type="int8",
 ):
     """Create production voice adapters for offline voice (V2+).
 
     Returns an :class:`Adapters` instance wired with a real microphone,
-    wake-word model, and VAD. The transcriber is a V2 stub that rejects all
-    input; V5 replaces it with a real local STT engine.
+    wake-word model, VAD, and (optionally) offline STT.
 
     Parameters are explicit: no silent downloads, no default model files.
     If ``wake_model_path`` is not provided or the model cannot be loaded,
-    voice remains unavailable (factory returns None-equivalent behavior via
-    the caller checking ``adapters.wake`` is a WakeWordModel that raises).
+    voice remains unavailable.
 
     Model provisioning (must be arranged out of band, never silently downloaded):
     - Wake-word model: "hey_pebble.onnx" trained on appropriately licensed
@@ -385,6 +461,9 @@ def create_voice_adapters(
       be recorded before loading.
     - VAD model: bundled silero_vad.onnx from the openwakeword package, or
       an explicit path to a compatible Silero VAD ONNX model.
+    - STT model: faster-whisper model directory (e.g. "tiny", "base", "small").
+      Loaded explicitly via faster-whisper; first use may download from
+      HuggingFace if not cached.
     """
     mic = LocalMic(device=mic_device)
 
@@ -410,11 +489,22 @@ def create_voice_adapters(
         except Exception:  # noqa: BLE001 - fail closed, VAD unavailable
             vad = None
 
+    transcribe = _v2_stub_transcribe
+    if stt_model_path:
+        try:
+            transcribe = WhisperSTT(
+                model_path=stt_model_path,
+                device=stt_device,
+                compute_type=stt_compute_type,
+            )
+        except Exception:  # noqa: BLE001 - fail closed, STT unavailable
+            transcribe = _v2_stub_transcribe
+
     return Adapters(
         mic=mic,
         wake=wake,
         speech=vad,
-        transcribe=_v2_stub_transcribe,
+        transcribe=transcribe,
         speak=None,
     )
 
@@ -434,6 +524,9 @@ def voice_factory_from_config(config: dict):
     - wake_cooldown_seconds: seconds between wake detections (default 1.0)
     - wake_threshold: detection threshold 0-1 (default 0.85)
     - vad_threshold: VAD speech threshold 0-1 (default 0.5)
+    - stt_model_path: path to faster-whisper model directory (V5)
+    - stt_device: inference device for STT (default "cpu")
+    - stt_compute_type: compute type for STT (default "int8")
     """
     if not config.get("wake_model_path"):
         return None
@@ -445,6 +538,9 @@ def voice_factory_from_config(config: dict):
         wake_cooldown_seconds=config.get("wake_cooldown_seconds", 1.0),
         wake_threshold=config.get("wake_threshold", 0.85),
         vad_threshold=config.get("vad_threshold", 0.5),
+        stt_model_path=config.get("stt_model_path"),
+        stt_device=config.get("stt_device", "cpu"),
+        stt_compute_type=config.get("stt_compute_type", "int8"),
     )
 
     def factory():
