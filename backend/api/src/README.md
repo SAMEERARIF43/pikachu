@@ -400,12 +400,16 @@ offline coverage.
 
 ## Phase 3 · offline voice
 
+**V1 review candidate.** The default API has no configured audio devices or
+models. Voice tests inject synthetic adapters. See the [acceptance record](../VOICE_ACCEPTANCE.md)
+for current evidence, required approvals and the separate hardware checks.
+
 Voice is off on every API start. Use one API process bound to loopback, one
 SQLite WAL ledger and the existing separate worker. Do not proxy these routes.
 The worker only receives a normal validated Northwind meeting-brief job.
 Microphone access, inference and playback stay in the local API process.
 
-### Provisioning
+### Planned provisioning after approval
 
 Prepare a trusted local environment **before** launch. The base locked API
 environment runs all fake-adapter tests without audio packages. For hardware,
@@ -467,7 +471,7 @@ locally without file output. Only the fixed queue acknowledgment is spoken.
 
 ### Authenticated loopback controls
 
-- `GET /v1/voice` returns `available` (factory configured) and `state`.
+- `GET /v1/voice` returns `available` (factory configured and API running) and `state`.
   States are `off`, `starting`, `waiting` for wake, `listening` for speech,
   `processing`, `muted` and `stop_unconfirmed`. No audio upload route exists.
 - `POST /v1/voice/enable` explicitly enables or re-arms capture. Only one
@@ -475,9 +479,39 @@ locally without file output. Only the fixed queue acknowledgment is spoken.
 - `POST /v1/voice/mute` and `POST /v1/voice/disable` discard pending audio,
   signal cancellation and close capture. Retry a stop if shutdown is unconfirmed.
   Already submitted jobs retain their usual stop controls.
-- `PATCH /v1/activity` with `{"paused":true}` stops voice too. Resuming tracking
-  requires a separate voice enable to restart capture. The global kill switch
-  blocks enable and queue submission. Mute and disable remain available.
+- `PATCH /v1/activity` with `{"paused":true}` cancels that owner's voice session
+  before waiting for the database writer. If the write fails, retry Privacy
+  Pause to persist it. Voice stays cancelled. An enable received before or
+  during the pause cannot restart capture. Resume requires a fresh enable.
+- The operator switch blocks enable and queue submission. An active session
+  also checks the in-process switch every 100 ms during initialization,
+  capture, inference and playback. Changing a parent shell's environment
+  cannot update an existing process. Mute and disable remain available.
+
+### Lifecycle and privacy limits
+
+The worker accepts owned, mutable 5,120-byte frames. Capture keeps at most
+62 frames of speech and trailing silence (317,440 bytes) in the utterance
+buffer, plus the current frame. Block 63 discards the utterance. Mute clears
+the current frame and utterance even during inference. Recognition must
+observe cancellation. The API checks cancellation again under the same
+lock used by Stop at the SQLite commit boundary. A committed job must be
+stopped separately through its authenticated job command.
+
+The adapter must open an inactive device, close resources on construction
+failure, unblock reads on close and discard any private copies. Application
+buffers are wiped on a best-effort basis. Python allocation history, native
+libraries, driver buffers, swap and system crash dumps are outside that
+guarantee. Never persist or transmit microphone audio.
+
+One close attempt runs at a time. A failed close or one taking longer than
+500 ms leaves `stop_unconfirmed` visible and keeps the microphone reserved.
+Poll status and retry mute after a failure. Without a spare cleanup thread,
+the caller closes the device itself while other status requests remain usable.
+That caller can block in the driver. Shutdown rejects future enables, cancels
+the current session and allows two seconds for startup and worker cleanup
+after the stop attempt. A timeout records a redacted `voice.shutdown` event.
+An uncooperative native call cannot be forcibly interrupted by Python.
 
 The initial wake threshold is 0.85. No speech within about three seconds,
 fewer than two voiced blocks, or a segment lasting about ten seconds is

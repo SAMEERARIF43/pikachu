@@ -2,7 +2,7 @@
 
 import re
 import time
-from contextlib import ExitStack
+from contextlib import nullcontext
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -152,7 +152,12 @@ def activity_routes(app, db):
         changes = body.model_dump(exclude_none=True, exclude={"generation"})
         if not changes:
             raise Problem(422, "No setting supplied.", "Choose a tracking control.")
-        with ExitStack() as commit_guard, db.write() as session:
+        # Cancel capture before waiting for the writer. Even a failed pause
+        # must leave voice off until a fresh, authorized enable.
+        pause = (
+            app.state.voice.pausing(request.state.owner) if body.paused is True else nullcontext()
+        )
+        with pause, db.write() as session:
             key = scope(request)
             row = session.get(Tracking, key)
             if body.enabled or body.labels or body.paused is False:
@@ -167,8 +172,6 @@ def activity_routes(app, db):
             row.generation = uid()
             row.since = now_seconds()
             session.flush()
-            if body.paused is True:
-                commit_guard.enter_context(app.state.voice.pause_on_commit(request.state.owner))
             return settings(row)
 
     @router.post("/v1/activity/intervals")

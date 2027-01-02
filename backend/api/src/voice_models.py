@@ -2,7 +2,16 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from numbers import Real
 from threading import Event, Lock
+
+BLOCK_SAMPLES = 2560  # 160 ms at 16 kHz
+FRAME_BYTES = BLOCK_SAMPLES * 2  # mono PCM16
+
+
+def valid_score(score, minimum):
+    # Python booleans compare equal to 0/1 but are not confidence values.
+    return isinstance(score, Real) and not isinstance(score, bool) and minimum <= score <= 1
 
 
 class LocalMic:
@@ -16,11 +25,13 @@ class LocalMic:
             samplerate=16000,
             channels=1,
             dtype="int16",
-            blocksize=2560,
+            blocksize=BLOCK_SAMPLES,
             device=device,
         )
         self.lock = Lock()
         self.closed = Event()
+        self._released = False
+        self._started = False
 
     @classmethod
     def available_devices(cls):
@@ -39,14 +50,20 @@ class LocalMic:
             with self.lock:
                 if self.closed.is_set():
                     return None
+                if not self._started:
+                    if not self.stream.active:
+                        self.stream.start()
+                    self._started = True
                 if not self.stream.active:
-                    self.stream.start()
-                if self.stream.read_available >= 2560:
-                    pcm, overflow = self.stream.read(2560)
+                    raise RuntimeError("Input device stopped")
+                if self.stream.read_available >= BLOCK_SAMPLES:
+                    pcm, overflow = self.stream.read(BLOCK_SAMPLES)
                     view = memoryview(pcm).cast("B")
                     try:
                         if overflow:
                             raise RuntimeError("Input overflow")
+                        if len(view) != FRAME_BYTES:
+                            raise RuntimeError("Invalid input block")
                         return bytearray(view)
                     finally:
                         view[:] = bytes(len(view))
@@ -57,11 +74,14 @@ class LocalMic:
         with self.lock:
             if not self.closed.is_set():
                 self.stream.abort()
+                self._started = False
 
     def close(self):
         with self.lock:
             self.closed.set()
-            self.stream.close()
+            if not self._released:
+                self.stream.close()
+                self._released = True
 
 
 def as_int16(pcm):
@@ -82,7 +102,10 @@ class OpenWakeWord:
     convert: Callable = as_int16
 
     def __call__(self, frame):
-        return float(self.model.predict(self.convert(frame))["hey_pebble"])
+        score = self.model.predict(self.convert(frame))["hey_pebble"]
+        if not valid_score(score, 0):
+            raise ValueError("Invalid wake score")
+        return float(score)
 
 
 @dataclass
@@ -93,13 +116,14 @@ class SileroVAD:
     def __call__(self, frame):
         # Advance every 512-sample window, including silence, in order.
         view = memoryview(frame)
-        scores = [
-            float(self.model(self.convert(view[i : i + 1024]), 16000))
-            for i in range(0, len(frame), 1024)
-        ]
-        if not all(0 <= score <= 1 for score in scores):
-            raise ValueError("Invalid VAD score")
-        return sum(score >= 0.5 for score in scores) >= 2
+        voiced = 0
+        for i in range(0, len(frame), 1024):
+            output = self.model(self.convert(view[i : i + 1024]), 16000)
+            score = output.item() if hasattr(output, "item") else output
+            if not valid_score(score, 0):
+                raise ValueError("Invalid VAD score")
+            voiced += int(score >= 0.5)
+        return voiced >= 2
 
 
 @dataclass
@@ -114,3 +138,5 @@ class Piper:
             if cancel.is_set():
                 return
             self.play_chunk(chunk)
+            if cancel.is_set():
+                return

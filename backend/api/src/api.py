@@ -127,10 +127,7 @@ def create_app(
         try:
             yield
         finally:
-            voice = app.state.voice
-            if voice.owner:
-                await run_in_threadpool(voice.stop, voice.owner, "off")
-                await run_in_threadpool(voice.join, 2)
+            await run_in_threadpool(app.state.voice.shutdown)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     validate_limits()
