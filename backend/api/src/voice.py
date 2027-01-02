@@ -26,6 +26,11 @@ CLOSE_WAIT_SECONDS = 0.5
 PRE_ROLL_BLOCKS = 3
 PRE_ROLL_BYTES = PRE_ROLL_BLOCKS * FRAME_BYTES
 
+# V7 TTS cooldown: suppress wake detection briefly after speaking so
+# Pebble's own speech cannot trigger its wake-word detector. 2 blocks
+# ≈ 320 ms of suppression after TTS playback ends.
+TTS_COOLDOWN_BLOCKS = 2
+
 # V2 voice state machine states.
 # A wake event alone never creates a job; a job is only submitted after
 # transcript validation at the commit boundary.
@@ -128,6 +133,7 @@ class Voice:
         self.startup_done.set()
         self.closing = False
         self.pre_roll: bytearray = bytearray()
+        self.tts_cooldown: int = 0
 
     def status(self, owner):
         with self.lock:
@@ -339,6 +345,11 @@ class Voice:
                 # Frames are evicted oldest-first; only speech-triggered
                 # capture consumes them.
                 if waiting:
+                    # TTS cooldown: suppress wake detection after speaking so
+                    # Pebble's own speech cannot trigger its wake-word detector.
+                    if self.tts_cooldown > 0:
+                        self.tts_cooldown -= 1
+                        return None
                     self.pre_roll.extend(frame)
                     if len(self.pre_roll) > PRE_ROLL_BYTES:
                         del self.pre_roll[: len(self.pre_roll) - PRE_ROLL_BYTES]
@@ -418,6 +429,7 @@ class Voice:
         self.audio = bytearray()
         wipe(self.pre_roll)
         self.pre_roll = bytearray()
+        self.tts_cooldown = 0
         self.state = LISTENING
 
     def process(self, devices, audio):
@@ -451,6 +463,9 @@ class Voice:
         if devices.speak and not self.cancel.is_set() and not blocked():
             self.state = SPEAKING
             devices.speak("Meeting brief queued.", self.cancel)
+            # Suppress wake detection after TTS so Pebble's own speech
+            # cannot trigger its wake-word detector.
+            self.tts_cooldown = TTS_COOLDOWN_BLOCKS
         self.state = LISTENING
 
 

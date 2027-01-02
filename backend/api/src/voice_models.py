@@ -335,18 +335,45 @@ class SileroVAD:
 
 @dataclass
 class Piper:
+    """Optional local text-to-speech adapter using Piper.
+
+    Synthesizes text locally and plays chunks via a caller-supplied
+    callback. Cancel-chunked: checks cancellation between every chunk.
+    No temporary audio files are written. Synthesis is local; no external
+    networking is required.
+
+    Model provisioning (out of band):
+    - Piper voice model (.onnx) with accompanying .json config
+    - Source, license, version, and SHA-256 checksum must be recorded
+      before loading.
+    """
+
     voice: object
     play_chunk: Callable
+    max_chunks: int = 50  # Bounded playback queue (~50 chunks)
+    voice_name: str | None = None  # Voice selection (Piper-specific)
+    speech_rate: float | None = None  # Speech rate (Piper-specific)
 
     def __call__(self, text: str, cancel: Event):
         if cancel.is_set():
             return
-        for chunk in self.voice.synthesize(text):
-            if cancel.is_set():
-                return
-            self.play_chunk(chunk)
-            if cancel.is_set():
-                return
+        chunks = 0
+        try:
+            for chunk in self.voice.synthesize(text):
+                if cancel.is_set():
+                    return
+                chunks += 1
+                if chunks > self.max_chunks:
+                    # Bounded playback queue: stop synthesis to prevent
+                    # unbounded audio buffering.
+                    return
+                self.play_chunk(chunk)
+                if cancel.is_set():
+                    return
+        except Exception:  # noqa: BLE001, S110 - TTS errors are transient
+            # Synthesis failure does not affect the voice pipeline;
+            # text response remains available.
+            pass
 
 
 def _v2_stub_transcribe(pcm: bytearray, cancel: Event) -> tuple[str, float]:
@@ -445,11 +472,12 @@ def create_voice_adapters(
     stt_model_path=None,
     stt_device="cpu",
     stt_compute_type="int8",
+    speak=None,
 ):
     """Create production voice adapters for offline voice (V2+).
 
     Returns an :class:`Adapters` instance wired with a real microphone,
-    wake-word model, VAD, and (optionally) offline STT.
+    wake-word model, VAD, and (optionally) offline STT and TTS.
 
     Parameters are explicit: no silent downloads, no default model files.
     If ``wake_model_path`` is not provided or the model cannot be loaded,
@@ -464,6 +492,9 @@ def create_voice_adapters(
     - STT model: faster-whisper model directory (e.g. "tiny", "base", "small").
       Loaded explicitly via faster-whisper; first use may download from
       HuggingFace if not cached.
+    - TTS: Piper voice model (.onnx + .json config) provided via the ``speak``
+      callback. Source, license, version, and SHA-256 checksum must be
+      recorded before loading.
     """
     mic = LocalMic(device=mic_device)
 
@@ -505,7 +536,7 @@ def create_voice_adapters(
         wake=wake,
         speech=vad,
         transcribe=transcribe,
-        speak=None,
+        speak=speak,
     )
 
 
@@ -527,6 +558,9 @@ def voice_factory_from_config(config: dict):
     - stt_model_path: path to faster-whisper model directory (V5)
     - stt_device: inference device for STT (default "cpu")
     - stt_compute_type: compute type for STT (default "int8")
+    - speak: TTS playback callback (Piper adapter, V7). The callback receives
+      (audio_chunk: bytes) and plays it locally. Must not call back into the
+      voice API.
     """
     if not config.get("wake_model_path"):
         return None
@@ -541,6 +575,7 @@ def voice_factory_from_config(config: dict):
         stt_model_path=config.get("stt_model_path"),
         stt_device=config.get("stt_device", "cpu"),
         stt_compute_type=config.get("stt_compute_type", "int8"),
+        speak=config.get("speak"),
     )
 
     def factory():
