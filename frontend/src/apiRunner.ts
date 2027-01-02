@@ -695,11 +695,12 @@ export class ApiRunner extends SampleRunner {
       throw Error('Draft readback differs')
     delete t.edit
   }
-  private async follow(t: Task, signal: AbortSignal, reset = false) {
+  private async follow(t: Task, signal: AbortSignal, reset = false, notice?: string) {
     const r = t.remote!
     const s = await this.client.job(t.job.job_id, signal)
     if (signal.aborted) return
     this.update(t, s)
+    if (notice) r.error = notice
     if (reset) r.cursor = s.last_sequence
     if (r.stopFence) {
       if (!r.pending) this.reviewedSnapshots.add(t.job)
@@ -758,6 +759,15 @@ export class ApiRunner extends SampleRunner {
         this.publish(t)
       } catch (e) {
         if (signal.aborted) return
+        // Only a direct command rejection is definitive. Stop must stay fenced.
+        if (e instanceof ApiError && e.status === 429 && cmd.command !== 'stop' && r.pending === cmd) {
+          delete r.pending
+          if (cmd.command === 'retry') delete r.gmailRetry
+          r.error = describe(e)
+          this.publish(t)
+          await this.follow(t, signal, false, r.error)
+          return
+        }
         if (!(e instanceof ApiError && e.status === 409)) throw e
         // A definitive rejection must never retry against a different revision.
         delete r.pending

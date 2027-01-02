@@ -114,6 +114,41 @@ function mockService(scenario: 'standard' | 'changed-intent' = 'standard') {
 
 const wait = (check: () => void) => vi.waitFor(check, { timeout: 4000 })
 
+it('refreshes a 429-rejected Resume from the last applied SSE cursor', async () => {
+  const server = mockService()
+  const { runner } = open()
+  const task = runner.submit('standard', 'resume-429')
+  await wait(() => expect(task.remote!.cursor).toBe(1))
+  task.job.state = 'paused'
+  task.remote!.controls = ['resume', 'stop']
+  Object.assign(server.job, { state: 'paused', last_sequence: 2 })
+  vi.spyOn(runner.workspace, 'command').mockRejectedValueOnce(new ApiError(429, '', 'Limit reached'))
+  runner.send(task, 'resume')
+  await wait(() => expect(task.remote!.cursor).toBe(2))
+  expect(server.cursors).toEqual([0, 1])
+  expect(task.remote!.pending).toBeUndefined()
+  expect(task.remote!.error).toBe('Limit reached')
+})
+
+it('keeps the same pending Stop and fence across a 429 and reconnect', async () => {
+  const server = mockService()
+  const { runner } = open()
+  const task = runner.submit('standard', 'stop-429')
+  await wait(() => expect(server.cursors).toHaveLength(1))
+  const send = vi.spyOn(runner.workspace, 'command').mockRejectedValue(new ApiError(429, ''))
+  runner.stop(task)
+  const stop = task.remote!.pending
+  expect(stop?.command).toBe('stop')
+  await wait(() => expect(task.remote!.error).toContain('Job limit reached'))
+  expect(task.remote!.pending).toBe(stop)
+  expect(task.remote!.stopFence).toBe(stop)
+  runner.reconnect()
+  await wait(() => expect(send).toHaveBeenCalledTimes(2))
+  expect(send.mock.calls[1]![1]).toBe(stop)
+  expect(task.remote!.pending).toBe(stop)
+  expect(task.remote!.stopFence).toBe(stop)
+})
+
 it('T05 resumes after the persisted cursor and applies a duplicated sequence only once', async () => {
   const server = mockService()
   const first = open()
