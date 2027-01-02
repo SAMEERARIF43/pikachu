@@ -10,7 +10,7 @@ from urllib.parse import quote
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
 
-from .limits import reserve_provider
+from .limits import provider_deadline, remaining, reserve_provider
 
 SCOPES = {
     "calendar": "https://www.googleapis.com/auth/calendar.events.readonly",
@@ -85,34 +85,33 @@ class GoogleReader:
         self.transport = transport
 
     def _call(self, url, *, params=None, access=None, form=None):
-        timeout = reserve_provider()
-
-        async def request():
+        async def request(deadline):
             async with (
-                asyncio.timeout(timeout),
+                asyncio.timeout(remaining(deadline)),
                 httpx.AsyncClient(
-                    timeout=timeout,
-                    trust_env=False,
-                    follow_redirects=False,
-                    transport=self.transport,
+                    trust_env=False, follow_redirects=False, transport=self.transport
                 ) as client,
             ):
                 headers = {"Authorization": f"Bearer {access}"} if access else {}
                 method = "POST" if form is not None else "GET"
-                async with client.stream(
-                    method, url, data=form, params=params, headers=headers
-                ) as response:
-                    content = bytearray()
-                    async for data in response.aiter_bytes():
-                        content.extend(data)
-                        if len(content) > 2 * 1024 * 1024:
-                            raise GoogleUnavailable
-                    return httpx.Response(
-                        response.status_code, content=bytes(content), request=response.request
-                    )
+                # Client setup can outlast the job or a concurrent Stop.
+                with reserve_provider(expires_at=deadline) as timeout:
+                    async with client.stream(
+                        method, url, data=form, params=params, headers=headers, timeout=timeout
+                    ) as response:
+                        content = bytearray()
+                        async for data in response.aiter_bytes():
+                            content.extend(data)
+                            if len(content) > 2 * 1024 * 1024:
+                                raise GoogleUnavailable
+                        return httpx.Response(
+                            response.status_code, content=bytes(content), request=response.request
+                        )
 
         try:
-            response = asyncio.run(request())
+            deadline = provider_deadline()
+            response = asyncio.run(request(deadline))
+            remaining(deadline)
             if response.status_code == 401:
                 raise GrantRevoked
             if response.status_code == 403:

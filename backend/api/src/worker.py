@@ -192,6 +192,9 @@ def advance(db: Database, ticket: Ticket, delay: float = 0, *, google=None) -> b
         if blocked():
             fail_control(session, job, pending, "kill_switch")
             return True
+        if job_deadline(job) <= time.time():
+            fail_control(session, job, pending, "job_deadline")
+            return True
         previous_state = job.state
         if job.state == "queued":
             count = session.scalar(
@@ -221,7 +224,9 @@ def advance(db: Database, ticket: Ticket, delay: float = 0, *, google=None) -> b
         except (TimeoutError, ConnectionError):
             # The savepoint rolls back all step effects. Keep the budget across
             # process restarts, separately from ledger connectivity backoff.
-            if time.time() >= job_deadline(job) or pending.attempts >= bound("PEBBLE_STEP_RETRIES"):
+            if time.time() >= job_deadline(job):
+                fail_control(session, job, pending, "job_deadline")
+            elif pending.attempts >= bound("PEBBLE_STEP_RETRIES"):
                 audit("job.timeout", job=job, outcome="failed", reason="retry_ceiling")
                 job.state = "failed"
                 emit(session, job, "failed", pending.step, "job.retries_exhausted")

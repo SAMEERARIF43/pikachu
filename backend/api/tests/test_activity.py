@@ -1,4 +1,7 @@
+import asyncio
+import multiprocessing
 import socket
+from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -319,6 +322,98 @@ async def test_delete_preserves_pause_across_restart(tracker, clock):
     app.state.db.engine.dispose()
 
 
+async def check_activity_totals(client, seconds):
+    for hours in (12, 24):
+        response = await client.get(f"/api/activity/{hours}h-summary")
+        summary = response.raise_for_status().json()
+        assert summary["total_active_seconds"] == summary["total_idle_seconds"] == seconds
+        assert summary["idle_time_seconds"] == seconds
+        assert summary["category_usage"] == (
+            [{"category": "browser", "seconds": seconds}] if seconds else []
+        )
+
+
+def verify_activity_restart(url, now, stale_generation):
+    """A new interpreter has no access to the old app or its connection pool."""
+    from sqlalchemy import select
+
+    from src import activity
+    from src.db import Interval, Recap
+
+    async def reconnect(app):
+        db = app.state.db
+        activity.recap_due(db)
+        with db.read() as session:
+            assert session.scalars(select(Interval.workspace_id)).all() == ["other"]
+            assert session.scalars(select(Recap.workspace_id)).all() == ["other"]
+        async with local_client(app, "127.0.0.1") as client:
+            client.headers["Authorization"] = "Bearer reconnected"
+            state = (await client.get(ROOT)).json()
+            assert state["paused"] and not state["enabled"] and not state["labels"]
+            assert state["generation"] not in (stale_generation, None)
+            stale = {"generation": stale_generation, "paused": False, "enabled": True}
+            assert (await client.patch(ROOT, json=stale)).status_code == 409
+            await check_activity_totals(client, 0)
+            await set_state(client, enabled=True, paused=False)
+            patch.setattr(activity, "now_seconds", lambda: now + 60)
+            sample = {**SAFE, "generation": stale_generation, "start": now}
+            assert (await client.post(ROOT + "/intervals", json=sample)).json() == {
+                "recorded": False
+            }
+            activity.recap_due(db)
+            for path in ("/intervals", "/recaps"):
+                assert (await client.get(ROOT + path)).json() == []
+            await check_activity_totals(client, 0)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(activity, "now_seconds", lambda: now)
+        app = create_app(url, sessions={"reconnected": ("u", "w")})
+        try:
+            asyncio.run(reconnect(app))
+        finally:
+            app.state.db.engine.dispose()
+
+
+async def test_activity_delete_survives_process_restart_and_reconnect(tracker, clock, monkeypatch):
+    from sqlalchemy import select
+
+    from src.db import Interval, Recap
+    from src.worker import recap_due
+
+    # Keep the previous local day inside both windows and rule out automatic expiry.
+    monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "0")
+    clock[0] = int(datetime(2026, 2, 1, 23, 54).timestamp())
+    db = tracker.app.state.db
+    gen = await set_state(tracker, enabled=True, labels=True)
+    for idle in (False, True):
+        assert (await record(tracker, clock, gen, afk=idle)).json()["recorded"]
+    async with local_client(tracker.app, "127.0.0.1") as other:
+        other.headers["Authorization"] = "Bearer other"
+        witness = await set_state(other, enabled=True)
+        assert (await record(other, clock, witness)).json()["recorded"]
+    clock[0] += 300
+    recap_due(db)
+    paused = await set_state(tracker, paused=True)
+    for auth in ("", "Bearer invalid"):
+        assert (await tracker.delete(ROOT, headers={"Authorization": auth})).status_code == 401
+    async with local_client(tracker.app, "192.0.2.1") as remote:
+        assert (await remote.delete(ROOT)).status_code == 403
+    with db.read() as session:
+        assert session.connection().exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
+        assert sorted(session.scalars(select(Interval.workspace_id))) == ["other", "w", "w"]
+        assert sorted(session.scalars(select(Recap.workspace_id))) == ["other", "w"]
+    await check_activity_totals(tracker, 60)
+    assert (await tracker.delete(ROOT)).status_code == 204
+    await check_activity_totals(tracker, 0)
+    db.engine.dispose()
+    with ProcessPoolExecutor(
+        max_workers=1, mp_context=multiprocessing.get_context("spawn")
+    ) as pool:
+        pool.submit(verify_activity_restart, str(db.engine.url), clock[0], paused).result(
+            timeout=30
+        )
+
+
 async def test_retention_preserves_boundary_and_purges_while_blocked(tracker, clock, monkeypatch):
     from sqlalchemy import select
 
@@ -358,7 +453,7 @@ def test_invalid_retention_values_are_rejected(monkeypatch):
         monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", bad)
         with pytest.raises(RuntimeError, match="Invalid PEBBLE_ACTIVITY_RETENTION_DAYS"):
             limits.bound("PEBBLE_ACTIVITY_RETENTION_DAYS")
-    # Unset or 0 is valid and keeps automatic expiry off.
+    # Unset or 0 disables automatic expiry.
     monkeypatch.delenv("PEBBLE_ACTIVITY_RETENTION_DAYS", raising=False)
     assert limits.bound("PEBBLE_ACTIVITY_RETENTION_DAYS") == 0
     monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "0")
@@ -410,36 +505,77 @@ async def test_retention_purge_survives_database_restart(tracker, clock, monkeyp
     monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "1")
     db = tracker.app.state.db
     gen = await set_state(tracker, enabled=True)
+    # Record on day 1 (2026-02-01).
     assert (await record(tracker, clock, gen)).json()["recorded"]  # 2026-02-01
-    clock[0] += 86400  # 2026-02-02
+    # Advance to day 3 (2026-02-03). Cutoff = day 2. Day 1 < day 2, gets purged.
+    clock[0] += 86400 * 2
     recap_due(db)
     with db.read() as session:
-        assert session.scalars(select(Interval.day)).all() == ["2026-02-01"]
-
-    # Simulate a worker/API restart: dispose and reopen the same ledger file.
+        # Day 1 expired and purged.
+        assert session.scalars(select(Interval.day)).all() == []
+        assert session.scalar(select(Recap)) is None
+    # Simulate a worker/API restart: reopen with retention disabled.
     db.engine.dispose()
     reopened = Database(str(db.engine.url))
-    clock[0] += 86400  # 2026-02-03
+    monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "0")
     recap_due(reopened)
     with reopened.read() as session:
-        # Cutoff = 2026-02-02; day 1 was already purged and stays purged.
+        # Expired day 1 stayed absent; no new rows created.
         assert session.scalars(select(Interval.day)).all() == []
         assert session.scalar(select(Recap)) is None
     reopened.engine.dispose()
 
 
-def test_retention_cutoff_is_identical_for_api_and_worker(monkeypatch):
-    import time
-    from datetime import datetime, timedelta
+async def test_retention_cutoff_is_identical_for_api_and_worker(tracker, clock, monkeypatch):
+    from datetime import datetime
 
-    from src.summary_service import oldest_day
+    from sqlalchemy import select
+
+    from src.db import Interval
+    from src.worker import recap_due
 
     monkeypatch.setenv("PEBBLE_ACTIVITY_RETENTION_DAYS", "10")
-    now = int(time.time())
-    cutoff = oldest_day(now)
-    expected = (datetime.fromtimestamp(now).date() - timedelta(days=10)).isoformat()
-    assert cutoff == expected
-    # The same bound() value drives API read filtering (oldest_day) and worker
-    # purge (recap_due -> oldest_day), so both sides are consistent.
-    monkeypatch.delenv("PEBBLE_ACTIVITY_RETENTION_DAYS", raising=False)
-    assert oldest_day(now) is None
+    db = tracker.app.state.db
+
+    # Enable tracking at day 1 noon.
+    clock[0] = int(datetime(2026, 2, 1, 12).timestamp())
+    gen = await set_state(tracker, enabled=True)
+
+    # Record on day 1 (within 10-day window when today is day 11).
+    clock[0] = int(datetime(2026, 2, 1, 12).timestamp())
+    assert (await record(tracker, clock, gen)).json()["recorded"]  # 2026-02-01
+
+    # Record on day 11 (today).
+    clock[0] = int(datetime(2026, 2, 11, 12).timestamp())
+    assert (await record(tracker, clock, gen)).json()["recorded"]  # 2026-02-11
+
+    # API read filter: cutoff = day 11 - 10 = day 1. Day >= day 1 shown.
+    clock[0] = int(datetime(2026, 2, 11, 12).timestamp())
+    intervals = (await tracker.get(ROOT + "/intervals")).json()
+    days = [r["day"] for r in intervals]
+    assert "2026-02-01" in days
+    assert "2026-02-11" in days
+
+    # Worker maintenance: delete where day < cutoff = day < day 1. Nothing deleted.
+    recap_due(db)
+    with db.read() as session:
+        days = session.scalars(select(Interval.day)).all()
+        assert "2026-02-01" in days
+        assert "2026-02-11" in days
+
+    # Advance to day 12. cutoff = day 2. Day 1 < day 2, gets purged.
+    clock[0] = int(datetime(2026, 2, 12, 12).timestamp())
+    recap_due(db)
+
+    # API should no longer show day 1.
+    clock[0] = int(datetime(2026, 2, 12, 12).timestamp())
+    intervals = (await tracker.get(ROOT + "/intervals")).json()
+    days = [r["day"] for r in intervals]
+    assert "2026-02-01" not in days
+    assert "2026-02-11" in days
+
+    # DB should also not have day 1.
+    with db.read() as session:
+        days = session.scalars(select(Interval.day)).all()
+        assert "2026-02-01" not in days
+        assert "2026-02-11" in days

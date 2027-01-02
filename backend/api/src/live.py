@@ -2,6 +2,7 @@
 
 import hashlib
 import time
+from contextlib import nullcontext
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from email.utils import parseaddr
@@ -155,6 +156,25 @@ class CalendarDisconnected(Exception):
     pass
 
 
+def _fail_if_blocked(session, job, dispatch, interruption=None):
+    if blocked(live=True) or interruption == "kill_switch":
+        reason = "kill_switch"
+    elif job_deadline(job) <= time.time():
+        reason = "job_deadline"
+    else:
+        return False
+    audit(
+        "kill_switch.block" if reason == "kill_switch" else "job.timeout",
+        job=job,
+        outcome="rejected",
+        reason=reason,
+    )
+    job.state = "failed"
+    emit(session, job, "failed", "control", f"job.{reason}")
+    session.delete(dispatch)
+    return True
+
+
 def advance_live(db, ticket, provider, delay):
     service = {"live_calendar": "calendar", "live_gmail": "gmail"}.get(ticket.step)
     if not service:
@@ -171,6 +191,9 @@ def advance_live(db, ticket, provider, delay):
             or job.state not in ("queued", "running")
         ):
             return False
+        if _fail_if_blocked(session, job, dispatch):
+            live.lease = None
+            return True
         if job.state == "queued":
             count = session.scalar(
                 select(func.count())
@@ -198,11 +221,11 @@ def advance_live(db, ticket, provider, delay):
         if encrypted and not calendar_only:
             emit(session, job, "step_started", service, f"{service}.fetch")
 
-    def authorize():
+    def authorize(locked_session=None):
         require_enabled(live=True)
         if time.time() >= deadline:
             raise TimeoutError
-        with db.read() as session:
+        with db.read() if locked_session is None else nullcontext(locked_session) as session:
             current = _row(session, owner, service, account)
             job = session.get(Job, ticket.job_id)
             pending = session.get(Dispatch, ticket.job_id)
@@ -240,7 +263,7 @@ def advance_live(db, ticket, provider, delay):
         else:
             if not provider:
                 raise GoogleUnavailable
-            with provider_budget(db, owner, deadline, authorize=authorize):
+            with provider_budget(db, owner, deadline, job_id=ticket.job_id, authorize=authorize):
                 authorize()
                 access = provider.access(service, encrypted)
                 authorize()
@@ -270,7 +293,13 @@ def advance_live(db, ticket, provider, delay):
         gap = "Gmail did not respond before the deadline. Calendar evidence is available."
     except Problem as exc:
         interruption = exc.reason or "provider_unavailable"
-        gap = "The pilot provider-call budget was reached. Gmail context is unavailable."
+        gap = {
+            "spend_limit": "The spend limit was reached. Gmail context is unavailable.",
+            "provider_busy": "The provider is busy. Gmail context is unavailable.",
+        }.get(
+            interruption,
+            "The pilot provider-call budget was reached. Gmail context is unavailable.",
+        )
     except CalendarDisconnected:
         gap = "Calendar access changed after the match. Gmail was not checked for this brief."
     except GrantRevoked:
@@ -283,11 +312,6 @@ def advance_live(db, ticket, provider, delay):
         live = session.get(LiveJob, ticket.job_id)
         job = session.get(Job, ticket.job_id)
         dispatch = session.get(Dispatch, ticket.job_id)
-        grant = _row(session, owner, service, account)
-        same_grant = grant and grant.authorization_id == grant_key and grant.encrypted_refresh
-        if revoked and same_grant:
-            grant.encrypted_refresh = None
-            audit("grant.revoked", owner=owner, grant_id=grant.id, reason="provider_denied")
         if (
             not live
             or live.lease != lease
@@ -296,26 +320,17 @@ def advance_live(db, ticket, provider, delay):
         ):
             return False
         live.lease = None
-        if blocked(live=True) or interruption == "kill_switch" or job_deadline(job) <= time.time():
-            reason = (
-                "kill_switch"
-                if blocked(live=True) or interruption == "kill_switch"
-                else "job_deadline"
-            )
-            audit(
-                "kill_switch.block" if reason == "kill_switch" else "job.timeout",
-                job=job,
-                outcome="rejected",
-                reason=reason,
-            )
-            job.state = "failed"
-            emit(session, job, "failed", "control", f"job.{reason}")
-            session.delete(dispatch)
+        if _fail_if_blocked(session, job, dispatch, interruption):
             return True
         if time.time() >= deadline and not interruption:
             interruption = "step_timeout"
             result = None
             gap = "The Gmail step reached its deadline. Calendar evidence is available."
+        grant = _row(session, owner, service, account)
+        same_grant = grant and grant.authorization_id == grant_key and grant.encrypted_refresh
+        if revoked and same_grant and not interruption:
+            grant.encrypted_refresh = None
+            audit("grant.revoked", owner=owner, grant_id=grant.id, reason="provider_denied")
         if interruption:
             audit("provider.interrupted", job=job, outcome="rejected", reason=interruption)
         if service == "calendar":
@@ -347,11 +362,23 @@ def advance_live(db, ticket, provider, delay):
             if not calendar_only and (not same_grant or revoked):
                 result = None
                 gap = "Gmail permission is missing or revoked. Email context is unavailable."
-            live.mail, live.mail_gap = result or [], gap
-            live.gmail_authorization = grant_key
             try:
                 with session.begin_nested():
+                    live.mail, live.mail_gap = result or [], gap
+                    live.gmail_authorization = grant_key
                     artifact_id, partial = publish(session, job, live=live)
+                    # A partial response may describe an expired fetch, but a
+                    # late verified result must never become a completed brief.
+                    now = time.time()
+                    if now >= job_deadline(job) or (not partial and now >= deadline):
+                        raise TimeoutError
+            except TimeoutError:
+                reason = "job_deadline" if time.time() >= job_deadline(job) else "step_timeout"
+                audit("job.timeout", job=job, outcome="failed", reason=reason)
+                job.state = "failed"
+                emit(session, job, "failed", "control", f"job.{reason}")
+                session.delete(dispatch)
+                return True
             except InvalidOutput:
                 audit("verification.reject", job=job, outcome="rejected", reason="live_output")
                 job.state = "failed"

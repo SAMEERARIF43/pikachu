@@ -220,6 +220,10 @@ SQLite setup.
 | `PEBBLE_UNFINISHED_LIMIT` | 20 | 1–500 unfinished jobs per user across workspaces |
 | `PEBBLE_DAILY_JOB_LIMIT` | 100 | 1–5,000 new jobs per user and workspace per UTC day |
 | `PEBBLE_DAILY_PROVIDER_LIMIT` | 500 | 1–50,000 Google HTTP attempts per user and workspace per UTC day |
+| `PEBBLE_PROVIDER_CONCURRENCY` | 3 | 1–100 concurrent Google HTTP requests shared by API and workers on one ledger |
+| `PEBBLE_PROVIDER_COST_MICROS` | unset | 1–10¹² millionths of the accounting currency per Google HTTP attempt |
+| `PEBBLE_JOB_SPEND_LIMIT_MICROS` | unset | 0–10¹² millionths for a job across all revisions and retries |
+| `PEBBLE_DAILY_USER_SPEND_LIMIT_MICROS` | unset | 0–10¹² millionths per user across workspaces per UTC day |
 | `PEBBLE_API_TIMEOUT_SECONDS` | 20 | 1–120 seconds to begin a response |
 | `PEBBLE_PROVIDER_TIMEOUT_SECONDS` | 5 | 1–30 seconds per Google HTTP request |
 | `PEBBLE_JOB_TIMEOUT_SECONDS` | 86400 | 1–604,800 seconds from original admission, including time queued or paused |
@@ -238,6 +242,33 @@ A running job that loses Gmail availability because of a timeout or budget
 limit can return a partial brief with verified Calendar evidence. A timed
 out Calendar step fails the job and releases its running slot. SSE can
 continue after its response headers are sent.
+
+Before any priced use, set all three monetary variables identically on the
+API and every worker. Choose a conservative fixed upper bound per attempt
+in one currency. Startup rejects incomplete pricing. With all three unset,
+only request counts and concurrency apply. A zero cap blocks chargeable work.
+This model has no provider invoice or variable usage reconciliation.
+It cannot protect against an understated price or inconsistent process settings.
+
+An admission check rejects unaffordable starts and retries. The provider
+deadline covers client setup, the request and client shutdown. After setup,
+one serialized transaction rechecks authorization and time, acquires a slot
+and reserves the full attempt cost against the applicable counters.
+Job-linked reconnects use the job's spending limit and original deadline.
+Standalone OAuth uses the user's allowance. The audit event `budget.warning`
+marks the first crossing of 80% of each cap. Failed or interrupted attempts
+retain their reservations. Job deletion preserves the daily total. Offline
+Northwind uses no provider budget.
+
+The client releases its slot when the HTTP stream ends, even after the API
+request times out. Only the slot cleanup can outlive the API write deadline.
+Abandoned slots can be reclaimed on the next reservation five seconds after
+the request deadline.
+The grace period allows cancellation to finish and grants no extra time to
+publish results. A hung transport that outlives the grace period may still
+be winding down when another process reclaims its slot. Stop cannot retract
+a request already sent. It invalidates the job's lease and pending consent.
+No later response can publish work or change a grant for that stopped revision.
 
 To stop new work during a pilot incident, stop the worker, set the
 appropriate switch to `1` in both process environments, and restart the API
@@ -314,8 +345,8 @@ settings, intervals and recaps. No provider credentials or model calls are neede
   workspace intervals and recaps, disabling tracking and labels, preserving
   Privacy Pause and rotating the generation. SQLite secure_delete is enabled.
   External backups require separate cleanup.
-- Set `PEBBLE_ACTIVITY_RETENTION_DAYS` identically on the API and worker
-  (1–3650, for example 30). An unset value or 0 keeps automatic expiry off.
+- Set `PEBBLE_ACTIVITY_RETENTION_DAYS` identically on the API and worker.
+  Unset or explicit 0 disables automatic expiry. Positive values are 1–3650.
   With expiry enabled, each workspace retains today and that many preceding
   local calendar days. Reads hide older activity immediately. The worker
   purges old minutes and recaps on its next maintenance pass (at startup
@@ -369,12 +400,16 @@ offline coverage.
 
 ## Phase 3 · offline voice
 
+**V1 review candidate.** The default API has no configured audio devices or
+models. Voice tests inject synthetic adapters. See the [acceptance record](../VOICE_ACCEPTANCE.md)
+for current evidence, required approvals and the separate hardware checks.
+
 Voice is off on every API start. Use one API process bound to loopback, one
 SQLite WAL ledger and the existing separate worker. Do not proxy these routes.
 The worker only receives a normal validated Northwind meeting-brief job.
 Microphone access, inference and playback stay in the local API process.
 
-### Provisioning
+### Planned provisioning after approval
 
 Prepare a trusted local environment **before** launch. The base locked API
 environment runs all fake-adapter tests without audio packages. For hardware,
@@ -436,7 +471,7 @@ locally without file output. Only the fixed queue acknowledgment is spoken.
 
 ### Authenticated loopback controls
 
-- `GET /v1/voice` returns `available` (factory configured) and `state`.
+- `GET /v1/voice` returns `available` (factory configured and API running) and `state`.
   States are `off`, `starting`, `waiting` for wake, `listening` for speech,
   `processing`, `muted` and `stop_unconfirmed`. No audio upload route exists.
 - `POST /v1/voice/enable` explicitly enables or re-arms capture. Only one
@@ -444,9 +479,39 @@ locally without file output. Only the fixed queue acknowledgment is spoken.
 - `POST /v1/voice/mute` and `POST /v1/voice/disable` discard pending audio,
   signal cancellation and close capture. Retry a stop if shutdown is unconfirmed.
   Already submitted jobs retain their usual stop controls.
-- `PATCH /v1/activity` with `{"paused":true}` stops voice too. Resuming tracking
-  requires a separate voice enable to restart capture. The global kill switch
-  blocks enable and queue submission. Mute and disable remain available.
+- `PATCH /v1/activity` with `{"paused":true}` cancels that owner's voice session
+  before waiting for the database writer. If the write fails, retry Privacy
+  Pause to persist it. Voice stays cancelled. An enable received before or
+  during the pause cannot restart capture. Resume requires a fresh enable.
+- The operator switch blocks enable and queue submission. An active session
+  also checks the in-process switch every 100 ms during initialization,
+  capture, inference and playback. Changing a parent shell's environment
+  cannot update an existing process. Mute and disable remain available.
+
+### Lifecycle and privacy limits
+
+The worker accepts owned, mutable 5,120-byte frames. Capture keeps at most
+62 frames of speech and trailing silence (317,440 bytes) in the utterance
+buffer, plus the current frame. Block 63 discards the utterance. Mute clears
+the current frame and utterance even during inference. Recognition must
+observe cancellation. The API checks cancellation again under the same
+lock used by Stop at the SQLite commit boundary. A committed job must be
+stopped separately through its authenticated job command.
+
+The adapter must open an inactive device, close resources on construction
+failure, unblock reads on close and discard any private copies. Application
+buffers are wiped on a best-effort basis. Python allocation history, native
+libraries, driver buffers, swap and system crash dumps are outside that
+guarantee. Never persist or transmit microphone audio.
+
+One close attempt runs at a time. A failed close or one taking longer than
+500 ms leaves `stop_unconfirmed` visible and keeps the microphone reserved.
+Poll status and retry mute after a failure. Without a spare cleanup thread,
+the caller closes the device itself while other status requests remain usable.
+That caller can block in the driver. Shutdown rejects future enables, cancels
+the current session and allows two seconds for startup and worker cleanup
+after the stop attempt. A timeout records a redacted `voice.shutdown` event.
+An uncooperative native call cannot be forcibly interrupted by Python.
 
 The initial wake threshold is 0.85. No speech within about three seconds,
 fewer than two voiced blocks, or a segment lasting about ten seconds is
