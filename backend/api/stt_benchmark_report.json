@@ -1,0 +1,76 @@
+{
+  "benchmark_version": "V4",
+  "engines_evaluated": [
+    "faster-whisper",
+    "whisper.cpp",
+    "moonshine",
+    "nvidia-parakeet"
+  ],
+  "results": [
+    {
+      "engine": "faster-whisper",
+      "model": "tiny",
+      "device": "cpu",
+      "compute_type": "int8",
+      "cold_init_seconds": 0.4699914640004863,
+      "p50_latency_ms": 828.9284909988055,
+      "p95_latency_ms": 886.0372769995593,
+      "word_error_rate": null,
+      "char_error_rate": null,
+      "command_recognition_accuracy": null,
+      "real_time_factor": 0.4507118679995122,
+      "model_size_bytes": null,
+      "peak_rss_mb": null,
+      "notes": "Model size not available (not cached or download blocked)"
+    },
+    {
+      "engine": "whisper.cpp",
+      "model": "tiny",
+      "device": "cpu",
+      "compute_type": "unknown",
+      "cold_init_seconds": 0.0,
+      "p50_latency_ms": null,
+      "p95_latency_ms": null,
+      "word_error_rate": null,
+      "char_error_rate": null,
+      "command_recognition_accuracy": null,
+      "real_time_factor": null,
+      "model_size_bytes": null,
+      "peak_rss_mb": null,
+      "notes": "Engine not installed in this environment. Install explicitly before benchmarking."
+    },
+    {
+      "engine": "moonshine",
+      "model": "tiny",
+      "device": "cpu",
+      "compute_type": "unknown",
+      "cold_init_seconds": 0.0,
+      "p50_latency_ms": null,
+      "p95_latency_ms": null,
+      "word_error_rate": null,
+      "char_error_rate": null,
+      "command_recognition_accuracy": null,
+      "real_time_factor": null,
+      "model_size_bytes": null,
+      "peak_rss_mb": null,
+      "notes": "Engine not installed in this environment. Install explicitly before benchmarking."
+    },
+    {
+      "engine": "nvidia-parakeet",
+      "model": "tiny",
+      "device": "cpu",
+      "compute_type": "unknown",
+      "cold_init_seconds": 0.0,
+      "p50_latency_ms": null,
+      "p95_latency_ms": null,
+      "word_error_rate": null,
+      "char_error_rate": null,
+      "command_recognition_accuracy": null,
+      "real_time_factor": null,
+      "model_size_bytes": null,
+      "peak_rss_mb": null,
+      "notes": "Engine not installed in this environment. Install explicitly before benchmarking."
+    }
+  ],
+  "selected_engine": "faster-whisper"
+}
