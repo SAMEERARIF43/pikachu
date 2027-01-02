@@ -21,6 +21,20 @@ from .voice_models import FRAME_BYTES, valid_score
 MAX_BLOCKS = 63
 CLOSE_WAIT_SECONDS = 0.5
 
+# V2 voice state machine states.
+# A wake event alone never creates a job; a job is only submitted after
+# transcript validation at the commit boundary.
+DISABLED = "off"  # Voice disabled; no factory configured
+INITIALIZING = "starting"  # Opening device, loading models
+LISTENING = "waiting"  # Waiting for wake word
+WAKE_DETECTED = "listening"  # Wake detected, listening for speech
+CAPTURING = "capturing"  # Capturing speech frames
+PROCESSING = "processing"  # Transcribing and validating
+SPEAKING = "speaking"  # TTS playback
+MUTED = "muted"  # User-initiated mute
+STOPPING = "stop_unconfirmed"  # Closing device, cleaning up
+ERROR = "error"  # Error state; requires fresh enable
+
 
 class Microphone(Protocol):
     def read(self) -> bytearray | None:
@@ -93,7 +107,7 @@ class Voice:
         self.release = Condition(self.lock)
         self.closer = None
         self.releasing = False
-        self.after_close = "off"
+        self.after_close = DISABLED
         self.owner = None
         self.stopped_at: dict[Owner, float] = {}
         self.pauses: Counter[Owner] = Counter()
@@ -103,7 +117,7 @@ class Voice:
         self.audio = bytearray()
         self.frame = None
         self.voiced = self.silent = self.elapsed = 0
-        self.state = "off"
+        self.state = DISABLED
         self.adapters = None
         self.startup_done = Event()
         self.startup_done.set()
@@ -111,7 +125,7 @@ class Voice:
 
     def status(self, owner):
         with self.lock:
-            state = self.state if owner == self.owner else "off"
+            state = self.state if owner == self.owner else DISABLED
             return {"state": state, "available": self.factory is not None and not self.closing}
 
     def enable(self, owner, received_at):
@@ -131,7 +145,7 @@ class Voice:
                 raise Problem(409, "Microphone busy.", "Wait for capture to stop.")
             self.owner = owner
             self.startup_done.clear()
-            self.state = "starting"
+            self.state = INITIALIZING
             self.cancel = Event()
 
         started = False
@@ -167,12 +181,12 @@ class Voice:
                 check_start_deadline()
                 require_enabled()
                 self.thread = self._start_thread(self.run)
-                self.state = "waiting"
+                self.state = LISTENING
                 started = True
         finally:
             with self.lock:
                 if not started:
-                    self.close_locked(self.state if self.cancel.is_set() else "off")
+                    self.close_locked(self.state if self.cancel.is_set() else DISABLED)
                 self.startup_done.set()
         audit("voice.enable", owner=owner)
 
@@ -193,7 +207,7 @@ class Voice:
             if blocked():
                 with self.lock:
                     if cancel is self.cancel and not cancel.is_set():
-                        self._stop_locked(self.owner, "off")
+                        self._stop_locked(self.owner, STOPPING)
                 return
 
     def close_locked(self, state):
@@ -202,7 +216,7 @@ class Voice:
             wipe(self.frame)
         wipe(self.audio)
         self.audio = bytearray()
-        if state != "stop_unconfirmed":
+        if state != STOPPING:
             self.after_close = state
         if self.adapters is None:
             self.state = self.after_close
@@ -211,7 +225,7 @@ class Voice:
         # Never report silence while the driver has yet to confirm closure.
         # One closer owns this adapter until it returns. Waiters release the
         # control lock so a stalled driver cannot stall status or queue admission.
-        self.state = "stop_unconfirmed"
+        self.state = STOPPING
         if not self.releasing:
             self.releasing = True
             try:
@@ -273,7 +287,7 @@ class Voice:
         # overlapping pause requests and a racing resume in another client.
         with self.lock:
             self.pauses[owner] += 1
-            self._stop_locked(owner, "off")
+            self._stop_locked(owner, STOPPING)
         try:
             yield
         finally:
@@ -287,7 +301,7 @@ class Voice:
         with self.lock:
             self.closing = True
             if self.owner is not None:
-                self._stop_locked(self.owner, "off")
+                self._stop_locked(self.owner, STOPPING)
         if not self.join(2):
             audit("voice.shutdown", owner=self.owner, outcome="unconfirmed")
 
@@ -314,7 +328,7 @@ class Voice:
                 if len(frame) != FRAME_BYTES:
                     raise ValueError("Invalid microphone block size")
                 self.frame = frame
-                waiting = self.state == "waiting"
+                waiting = self.state == LISTENING
             require_enabled()
             result = devices.wake(frame) if waiting else devices.speech(frame)
             with self.lock:
@@ -323,7 +337,7 @@ class Voice:
                 require_enabled()
                 if waiting:
                     if valid_score(result, 0.85):
-                        self.state = "listening"
+                        self.state = WAKE_DETECTED
                         self.voiced = self.silent = self.elapsed = 0
                     return None
                 if not isinstance(result, bool):
@@ -351,7 +365,7 @@ class Voice:
         if self.voiced < 2:
             self.reset()
             return None
-        self.state = "processing"
+        self.state = CAPTURING
         return self.audio
 
     def run(self):
@@ -380,18 +394,19 @@ class Voice:
         finally:
             with self.lock:
                 if not self.cancel.is_set():
-                    self._stop_locked(self.owner, "off")
+                    self._stop_locked(self.owner, STOPPING)
 
     def reset(self):
         wipe(self.audio)
         self.audio = bytearray()
-        self.state = "waiting"
+        self.state = LISTENING
 
     def process(self, devices, audio):
         try:
             if self.cancel.is_set():
                 return
             require_enabled()
+            self.state = PROCESSING
             text, score = devices.transcribe(audio, self.cancel)
         finally:
             wipe(audio)
@@ -400,6 +415,7 @@ class Voice:
         body = validated_request(text, score)
         if body is None:
             audit("voice.reject", owner=self.owner, outcome="rejected")
+            self.state = LISTENING
             return
         # Acquire the mute lock only at the commit boundary. An earlier mute
         # rolls back admission. A later mute observes an already submitted job.
@@ -414,7 +430,9 @@ class Voice:
                 raise Problem(409, "Recognition cancelled.", "Start again.")
         audit("voice.queued", owner=self.owner)
         if devices.speak and not self.cancel.is_set() and not blocked():
+            self.state = SPEAKING
             devices.speak("Meeting brief queued.", self.cancel)
+        self.state = LISTENING
 
 
 def voice_routes(app, db, limit, factory):
@@ -435,12 +453,12 @@ def voice_routes(app, db, limit, factory):
 
     @router.post("/mute")
     def mute_voice(request: Request):
-        voice.stop(request.state.owner, "muted")
+        voice.stop(request.state.owner, MUTED)
         return voice.status(request.state.owner)
 
     @router.post("/disable")
     def disable_voice(request: Request):
-        voice.stop(request.state.owner, "off")
+        voice.stop(request.state.owner, DISABLED)
         return voice.status(request.state.owner)
 
     app.include_router(router)
