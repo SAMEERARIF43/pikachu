@@ -29,7 +29,7 @@ function apiFixture(initial: 'partial' | 'completed' = 'partial') {
   let created = false
   let draft = { subject: 'Upcoming meeting', body: 'Could you share the priorities?' }
   let connected: Array<'calendar' | 'gmail'> = []
-  const auth = { status: 'connected' }
+  const auth = { status: 'connected', rejectRetry: false }
   const payloads: Record<string, unknown>[] = []
   const email = {
     source_id: 'gmail-' + 'b'.repeat(64),
@@ -102,6 +102,11 @@ function apiFixture(initial: 'partial' | 'completed' = 'partial') {
     }
     if (path === 'jobs/job-live') return Response.json(snapshot())
     if (path === 'jobs/job-live/commands') {
+      if (body.command === 'retry' && auth.rejectRetry)
+        return Response.json(
+          { message: 'Budget reached.', recovery: 'Review the allowance.' },
+          { status: 429 },
+        )
       version++
       if (body.command === 'calendar_only')
         context = 'Calendar-only scope accepted. Email context was not read.'
@@ -176,6 +181,28 @@ it('submits standard Google jobs and accepts Calendar-only on the server', async
     expected_version: 1,
     command_key: expect.any(String),
   })
+})
+
+it('refreshes after a 429 Retry and allows calendar-only recovery without replay', async () => {
+  const mock = await openLive()
+  mock.auth.rejectRetry = true
+  const snapshots = () => mock.fetch.mock.calls.filter(([url]) => url.endsWith('/jobs/job-live')).length
+  const before = snapshots()
+  click('Reconnect')
+  await screen.findByRole('button', { name: 'Check connection' })
+  click('Check connection')
+  expect(await screen.findByText(/Budget reached. · Review the allowance./)).toBeVisible()
+  expect(snapshots()).toBeGreaterThan(before)
+  expect(screen.queryByText(/Awaiting retry confirmation/)).toBeNull()
+  expect(screen.getByRole('button', { name: 'Finish with calendar only' })).toBeEnabled()
+
+  const refreshed = snapshots()
+  fireEvent(window, new Event('online'))
+  await waitFor(() => expect(snapshots()).toBeGreaterThan(refreshed))
+  expect(mock.payloads.filter((body) => body.command === 'retry')).toHaveLength(1)
+  click('Finish with calendar only')
+  expect(await screen.findByText(/accepted by the server/)).toBeVisible()
+  expect(mock.payloads.at(-1)).toMatchObject({ command: 'calendar_only', expected_version: 1 })
 })
 
 it('reconnects with the actual evidence account, saves a private draft and deletes the job', async () => {
