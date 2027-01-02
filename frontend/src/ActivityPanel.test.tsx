@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ActivityPanel } from './ActivityPanel'
+import { ActivityClient } from './activity'
 import { AgentDemo } from './agent'
 import { App } from './App'
 import { invoke } from '@tauri-apps/api/core'
@@ -108,7 +109,6 @@ it('suspends first, blocks duplicate pauses and stays suspended through failure 
 })
 
 it('discards a native minute returned after local suspension and checks the revision before posting', async () => {
-  const { ActivityClient } = await import('./activity')
   const api = new ActivityClient(connection)
   const fetcher = vi.fn(async (_url: string, req: RequestInit) =>
     Response.json(req.method === 'POST' ? { recorded: true } : settings),
@@ -144,6 +144,125 @@ it('discards a native minute returned after local suspension and checks the revi
   )
 })
 
+it.each([
+  { paused: true },
+  { enabled: false },
+  { labels: false },
+  { generation: 'b'.repeat(32) },
+  { kill_switch: true },
+  { kill_switch: undefined },
+])('drops a labeled minute if consent or policy changes during native sampling: %o', async (change) => {
+  const before = { ...settings, labels: true }
+  const after = { ...before, ...change }
+  let current: unknown = before
+  const fetcher = vi.fn(async (_url: string, request: RequestInit) =>
+    Response.json(request.method === 'GET' ? current : { recorded: true }),
+  )
+  vi.stubGlobal('fetch', fetcher)
+  vi.mocked(invoke).mockImplementationOnce(async () => {
+    current = after
+    return [settings.generation, 120, false, 'editor', 'Northwind']
+  })
+
+  const result = await new ActivityClient(connection).sample(settings.generation, new AbortController().signal)
+  expect(fetcher.mock.calls.map(([, request]) => request.method)).toEqual(['GET', 'GET'])
+  expect(result).toMatchObject({
+    blocked: true,
+    state: { paused: after.paused, enabled: after.enabled, labels: after.labels, generation: after.generation },
+  })
+})
+
+it('does not read the watcher or post when Privacy Pause is already active with labels on', async () => {
+  const fetcher = vi.fn(async () => Response.json({ ...settings, labels: true, paused: true }))
+  vi.stubGlobal('fetch', fetcher)
+  const result = await new ActivityClient(connection).sample(settings.generation, new AbortController().signal)
+  expect(result).toMatchObject({ blocked: true, state: { paused: true } })
+  expect(invoke).not.toHaveBeenCalled()
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+it('discards the minute if local pause aborts the final consent read', async () => {
+  const controller = new AbortController()
+  const enabled = { ...settings, labels: true }
+  const fetcher = vi.fn(async (_url: string, request: RequestInit) => {
+    controller.abort()
+    return Response.json(request.method === 'GET' ? enabled : { recorded: true })
+  }).mockResolvedValueOnce(Response.json(enabled))
+  vi.stubGlobal('fetch', fetcher)
+  vi.mocked(invoke).mockResolvedValueOnce([settings.generation, 120, false, 'editor', 'Pebble'])
+  await expect(new ActivityClient(connection).sample(settings.generation, controller.signal))
+    .rejects.toMatchObject({ name: 'AbortError' })
+  expect(fetcher.mock.calls.map(([, request]) => request.method)).toEqual(['GET', 'GET'])
+})
+
+it('skips consent recheck and submission for a minute withheld by the native privacy filter', async () => {
+  const fetcher = vi.fn(async () => Response.json({ ...settings, labels: true }))
+  vi.stubGlobal('fetch', fetcher)
+  vi.mocked(invoke).mockResolvedValueOnce(null)
+  await new ActivityClient(connection).sample(settings.generation, new AbortController().signal)
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(fetcher).toHaveBeenCalledWith(connection.base + '/v1/activity', expect.objectContaining({ method: 'GET' }))
+})
+
+it('drops a completed minute if the final policy check is unavailable', async () => {
+  const fetcher = vi.fn(async (_url: string, _request: RequestInit) => new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ ...settings, labels: true }))
+  vi.stubGlobal('fetch', fetcher)
+  vi.mocked(invoke).mockResolvedValueOnce([settings.generation, 120, false, 'editor', 'Pebble'])
+  await expect(new ActivityClient(connection).sample(settings.generation, new AbortController().signal))
+    .rejects.toThrow()
+  expect(fetcher.mock.calls.map(([, request]) => request.method)).toEqual(['GET', 'GET'])
+})
+
+it('only includes a project during opt-in and never backfills earlier minutes', async () => {
+  let state = settings
+  const writes: unknown[] = []
+  vi.stubGlobal('fetch', async (_url: string, request: RequestInit) => {
+    if (request.method === 'GET') return Response.json(state)
+    writes.push(JSON.parse(String(request.body)))
+    return Response.json({ recorded: true })
+  })
+  const client = new ActivityClient(connection)
+  for (const [i, labels] of [false, true, false].entries()) {
+    state = { ...settings, labels, generation: String(i + 1).repeat(32) }
+    vi.mocked(invoke).mockResolvedValueOnce([state.generation, 120 + i * 60, false, 'editor', 'Northwind'])
+    await expect(client.sample(state.generation, new AbortController().signal)).resolves.toBe('recorded')
+  }
+  expect(writes).toHaveLength(3)
+  expect(writes[0]).not.toHaveProperty('project')
+  expect(writes[1]).toMatchObject({ start: 180, project: 'Northwind' })
+  expect(writes[2]).not.toHaveProperty('project')
+})
+
+it.each(['editor', 'browser'])('omits %s labels from AFK minutes even with separate consent', async (context) => {
+  const fetcher = vi.fn(async (_url: string, request: RequestInit) =>
+    Response.json(request.method === 'GET' ? { ...settings, labels: true } : { recorded: true }),
+  )
+  vi.stubGlobal('fetch', fetcher)
+  const label = context === 'editor' ? 'Northwind' : 'github.com'
+  vi.mocked(invoke).mockResolvedValueOnce([settings.generation, 120, true, context, label])
+  await expect(new ActivityClient(connection).sample(settings.generation, new AbortController().signal))
+    .resolves.toBe('recorded')
+  const writes = fetcher.mock.calls.filter(([, request]) => request.method === 'POST')
+  expect(writes).toHaveLength(1)
+  expect(JSON.parse(String(writes[0]![1].body))).toEqual({
+    generation: settings.generation, start: 120, afk: true, context,
+    private: false, banking: false, password_manager: false, drm: false,
+  })
+})
+
+it.each(['private', 'banking', 'password_manager', 'drm', 'mixed', 'unknown'])(
+  'refuses a malformed native observation with context %s even when labels are enabled',
+  async (context) => {
+    const fetcher = vi.fn(async () => Response.json({ ...settings, labels: true }))
+    vi.stubGlobal('fetch', fetcher)
+    vi.mocked(invoke).mockResolvedValueOnce([settings.generation, 120, false, context, null])
+    await expect(new ActivityClient(connection).sample(settings.generation, new AbortController().signal))
+      .rejects.toThrow('Unsafe observation')
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  },
+)
+
 it('binds the native watcher to acknowledged opt-in and a separately selected project', async () => {
   let current = settings
   const api = vi.fn(async (url: string, request: RequestInit) => {
@@ -177,7 +296,6 @@ it('binds the native watcher to acknowledged opt-in and a separately selected pr
 })
 
 it('rejects an unexpected native label before any interval leaves the workspace', async () => {
-  const { ActivityClient } = await import('./activity')
   const api = new ActivityClient(connection)
   const fetcher = vi.fn(async () => Response.json({ ...settings, labels: true }))
   vi.stubGlobal('fetch', fetcher)
@@ -240,7 +358,6 @@ it.each([403, 503])('refreshes consent after HTTP %i without sampling again', as
 
 it.each([{ capture_allowed: false }, { kill_switch: true }, { kill_switch: undefined }, { capture_disabled: true }])(
   'checks effective policy before polling native capture %o', async (flag) => {
-    const { ActivityClient } = await import('./activity')
     const fetcher = vi.fn(async () => Response.json({ ...settings, ...flag }))
     vi.stubGlobal('fetch', fetcher)
     await expect(new ActivityClient(connection).sample(settings.generation, new AbortController().signal))
@@ -322,18 +439,20 @@ it('shows confirmed listening and processing, then mutes without sending audio',
   expect(fetcher.mock.calls.every(([, req]) => req.method === 'GET')).toBe(true)
   fireEvent.click(await screen.findByText('Enable voice'))
   await screen.findByText('Listening')
-  expect(onSignal).toHaveBeenCalledWith('listening')
-  expect(onMicRisk).toHaveBeenLastCalledWith(true)
+  await waitFor(() => {
+    expect(onSignal).toHaveBeenCalledWith('listening')
+    expect(onMicRisk).toHaveBeenLastCalledWith(true)
+  })
   process()
   await screen.findByText('Processing', {}, { timeout: 3000 })
-  expect(onSignal).toHaveBeenCalledWith('thinking')
+  await waitFor(() => expect(onSignal).toHaveBeenCalledWith('thinking'))
   fireEvent.click(screen.getByText('Mute Microphone'))
   expect(fetcher).toHaveBeenCalledWith(
     connection.base + '/v1/voice/mute', expect.objectContaining({ method: 'POST' }),
   )
   expect(fetcher.mock.calls.at(-1)?.[1]).not.toHaveProperty('body')
   await screen.findByText('Microphone muted')
-  expect(onMicRisk).toHaveBeenLastCalledWith(false)
+  await waitFor(() => expect(onMicRisk).toHaveBeenLastCalledWith(false))
 })
 
 it('mutes immediately with Privacy Pause and presents typed category summaries', async () => {
